@@ -29,6 +29,7 @@ struct Mark: Decodable, Identifiable {
     let subject_name: String?
     let date: String?
     let control_form_name: String?
+    let weight: Double?
 }
 struct SubjectAverage: Decodable, Identifiable {
     let subject_id: Int64?
@@ -120,19 +121,18 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         let day = formatter.string(from: date), id = String(student.id)
         let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
         let end = formatter.string(from: Calendar.current.date(byAdding: .day, value: 30, to: date) ?? date)
-        do {
-            async let l: [Lesson] = try get("lesson_schedule_items", query: ["student_id": id, "person_id": id, "date": day])
-            async let h: Payload<Homework> = try get("homeworks/short", query: ["student_id": id, "from": start, "to": end, "sort_column": "date", "sort_direction": "asc"])
-            async let m: Payload<Mark> = try get("marks", query: ["student_id": id, "from": start, "to": end])
-            let (ls, hs, ms) = try await (l, h, m)
-            lessons = ls; homeworks = hs.payload ?? []; marks = ms.payload ?? []
-        } catch { self.error = error.localizedDescription }
-        do {
-            async let averages: Payload<SubjectAverage> = try get("subject_marks/short", query: ["student_id": id])
-            async let attendanceResult: AttendanceResponse = try get("attendance", query: ["student_id": id, "from": start, "to": end])
-            let (a, b) = try await (averages, attendanceResult)
-            subjects = a.payload ?? []; attendance = b.attendance ?? []; additionalError = nil
-        } catch { additionalError = error.localizedDescription }
+        var errors: [String] = []
+        do { lessons = try await get("lesson_schedule_items", query: ["student_id": id, "person_id": id, "date": day]) }
+        catch { errors.append("Расписание: \(error.localizedDescription)") }
+        do { let result: Payload<Homework> = try await get("homeworks/short", query: ["student_id": id, "from": start, "to": end, "sort_column": "date", "sort_direction": "asc"]); homeworks = result.payload ?? [] }
+        catch { errors.append("Задания: \(error.localizedDescription)") }
+        do { let result: Payload<Mark> = try await get("marks", query: ["student_id": id, "from": start, "to": end]); marks = result.payload ?? [] }
+        catch { errors.append("Оценки: \(error.localizedDescription)") }
+        do { let result: Payload<SubjectAverage> = try await get("subject_marks/short", query: ["student_id": id]); subjects = result.payload ?? [] }
+        catch { errors.append("Средние оценки: \(error.localizedDescription)") }
+        do { let result: AttendanceResponse = try await get("attendance", query: ["student_id": id, "from": start, "to": end]); attendance = result.attendance ?? []; additionalError = nil }
+        catch { additionalError = error.localizedDescription }
+        self.error = errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
     func setHomeworkDone(_ homework: Homework) async {
         guard let id = homework.homework_entry_student_id, let token else { return }
@@ -214,6 +214,19 @@ struct AttendanceView: View {
 struct SubjectDetail: View {
     let subject: SubjectAverage
     @State private var target = 4.5
+    private var projection: String {
+        let values = (subject.marks ?? []).compactMap { mark -> (Double, Double)? in
+            guard let text = mark.value, let value = Double(text.replacingOccurrences(of: ",", with: ".")), (1...5).contains(value) else { return nil }
+            let weight = mark.weight ?? 1
+            return weight > 0 ? (value, weight) : nil
+        }
+        guard !values.isEmpty else { return "Для расчёта нужны числовые оценки." }
+        let weightedSum = values.reduce(0) { $0 + $1.0 * $1.1 }
+        let totalWeight = values.reduce(0) { $0 + $1.1 }
+        guard weightedSum / totalWeight < target else { return "Целевой средний балл уже достигнут." }
+        let n = Int(ceil((target * totalWeight - weightedSum) / (5 - target)))
+        return "Потребуется пятёрок с весом 1: \(n)."
+    }
     var body: some View {
         List {
             Section("Успеваемость") {
@@ -221,6 +234,10 @@ struct SubjectDetail: View {
                 if let count = subject.count { LabeledContent("Оценок", value: String(count)) }
             }
             Section("Оценки") { ForEach(subject.marks ?? []) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date ?? "").foregroundStyle(.secondary) } } }
+            Section("Калькулятор") {
+                Stepper("Цель: \(target, specifier: "%.1f")", value: $target, in: 2.0...4.9, step: 0.1)
+                Text(projection).font(.subheadline).foregroundStyle(.secondary)
+            }
         }.navigationTitle(subject.subject_name ?? "Предмет")
     }
 }
