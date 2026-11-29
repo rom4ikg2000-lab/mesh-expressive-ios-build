@@ -64,6 +64,12 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
         req.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
         req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+        let rowDigits = profileID + (query["student_id"] ?? "")
+        let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
+        req.setValue(profileID == "0" && query["student_id"] == nil ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
         let (data, response) = try await URLSession.shared.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
@@ -130,7 +136,7 @@ struct ContentView: View {
                             if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
                             if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
                             if let error = diary.error { Text(error).foregroundStyle(.red) }
-                            Button("Обновить") { Task { await diary.refresh() } }
+                            Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
                             Button("Выйти", role: .destructive) { diary.logout() }
                         }.navigationTitle("Профиль")
                     }.tabItem { Label("Профиль", systemImage: "person") }
