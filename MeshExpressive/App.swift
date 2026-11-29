@@ -5,6 +5,8 @@ struct Student: Decodable, Identifiable {
     let first_name: String?
     let last_name: String?
     let class_name: String?
+    let contingent_guid: String?
+    let class_unit_id: Int64?
     var title: String { [first_name, last_name].compactMap { $0 }.joined(separator: " ") }
 }
 struct ProfileResponse: Decodable { let profile: Student?; let children: [Student]? }
@@ -46,6 +48,17 @@ struct AttendanceDay: Decodable, Identifiable {
     var id: String { date }
 }
 struct AttendanceResponse: Decodable { let attendance: [AttendanceDay]? }
+struct VisitResponse: Decodable { let payload: [VisitDay]? }
+struct VisitDay: Decodable, Identifiable { let date: String; let visits: [Visit]?; var id: String { date } }
+struct Visit: Decodable { let `in`: String?; let out: String?; let duration: String? }
+struct PortfolioResponse: Decodable { let data: [PortfolioItem]? }
+struct PortfolioItem: Decodable, Identifiable { let id: Int64; let name: String?; let description: String?; let date: String?; let startDate: String? }
+struct MealBalance: Decodable { let balance: Int?; let expenseConstraints: MealLimit? }
+struct MealLimit: Decodable { let expenseDayLimit: Double?; let balanceThreshold: Double? }
+struct MealOrderResponse: Decodable { let orders: [MealOrder]? }
+struct MealOrder: Decodable, Identifiable { let orderId: Int64?; let createdAt: String?; let price: Int?; let totalPrice: Int?; let items: [MealOrderItem]?; var id: Int64 { orderId ?? 0 } }
+struct MealOrderItem: Decodable { let complex: MealDish?; let dish: MealDish? }
+struct MealDish: Decodable { let name: String?; let price: Int? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
 
 @MainActor final class Diary: ObservableObject {
@@ -59,6 +72,12 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     @Published var marks: [Mark] = []
     @Published var subjects: [SubjectAverage] = []
     @Published var attendance: [AttendanceDay] = []
+    @Published var visits: [VisitDay] = []
+    @Published var rewards: [PortfolioItem] = []
+    @Published var events: [PortfolioItem] = []
+    @Published var mealBalance: MealBalance?
+    @Published var mealOrders: [MealOrder] = []
+    @Published var servicesErrors: [String: String] = [:]
     @Published var additionalError: String?
     @Published var date = Date()
     private let auth = MeshAuth()
@@ -73,11 +92,12 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     }
     func logout() {
         for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
-        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; error = nil
+        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; servicesErrors = [:]; error = nil
     }
     private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
-        var components = URLComponents(string: "https://school.mos.ru/api/family/mobile/v1/" + path)!
+        let absolutePath = path.hasPrefix("/") ? path : "/api/family/mobile/v1/" + path
+        var components = URLComponents(string: "https://school.mos.ru" + absolutePath)!
         components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components.url else { throw AuthError.invalidResponse }
         var req = URLRequest(url: url)
@@ -88,6 +108,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+        if path.hasPrefix("/api/portfolio/") { req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie") }
         let rowDigits = profileID + (query["student_id"] ?? "")
         let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
         req.setValue(profileID == "0" && query["student_id"] == nil ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
@@ -149,6 +170,25 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
+    func refreshServices() async {
+        guard let student else { return }
+        guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
+        servicesErrors = [:]
+        let jsonObject = (try? JSONSerialization.data(withJSONObject: ["personId": guid])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let jsonArray = (try? JSONSerialization.data(withJSONObject: [["personId": guid]])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
+        let end = formatter.string(from: date)
+        do { let result: VisitResponse = try await get("/api/pass/entrances/v1/visit_durations", query: ["personId": guid, "from": start, "to": end]); visits = result.payload ?? [] }
+        catch { servicesErrors["visits"] = error.localizedDescription }
+        do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/rewards/list", query: ["size": "50"]); rewards = result.data ?? [] }
+        catch { servicesErrors["rewards"] = error.localizedDescription }
+        do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/events/list", query: ["size": "50"]); events = result.data ?? [] }
+        catch { servicesErrors["events"] = error.localizedDescription }
+        do { let result: [MealBalance] = try await get("/api/food/meals/v3/clients/balance", query: ["clientIds": jsonArray]); mealBalance = result.first }
+        catch { servicesErrors["meals"] = error.localizedDescription }
+        do { let result: MealOrderResponse = try await get("/api/food/meals/v3/orders", query: ["clientId": jsonObject, "from": start, "to": end]); mealOrders = result.orders ?? [] }
+        catch { servicesErrors["orders"] = error.localizedDescription }
+    }
 }
 
 @main struct MeshExpressiveApp: App {
@@ -189,6 +229,9 @@ struct ContentView: View {
                     NavigationStack {
                         Form {
                             NavigationLink("Посещаемость") { AttendanceView() }
+                            NavigationLink("Проходы в школу") { VisitsView() }
+                            NavigationLink("Питание") { MealsView() }
+                            NavigationLink("Портфолио") { PortfolioView() }
                             if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
                             if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
                             if let error = diary.error { Text(error).foregroundStyle(.red) }
@@ -209,6 +252,42 @@ struct AttendanceView: View {
             if diary.attendance.isEmpty && diary.additionalError == nil { Text("Нет записей за выбранный период").foregroundStyle(.secondary) }
             ForEach(diary.attendance) { day in VStack(alignment: .leading, spacing: 4) { Text(day.date).font(.headline); if let summary = day.summary { Text(summary) }; if let detail = day.description { Text(detail).foregroundStyle(.secondary) } } }
         }.navigationTitle("Посещаемость").refreshable { await diary.refresh() }
+    }
+}
+struct VisitsView: View {
+    @EnvironmentObject var diary: Diary
+    var body: some View {
+        List {
+            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["visits"] { Text(error).foregroundStyle(.red) }
+            ForEach(diary.visits) { day in Section(day.date) { ForEach(Array((day.visits ?? []).enumerated()), id: \.offset) { _, visit in VStack(alignment: .leading) { if let entry = visit.in { Text("Вход: \(entry)") }; if let exit = visit.out { Text("Выход: \(exit)") }; if let duration = visit.duration { Text("Время в школе: \(duration)").foregroundStyle(.secondary) } } } } }
+        }.navigationTitle("Проходы").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+    }
+}
+struct MealsView: View {
+    @EnvironmentObject var diary: Diary
+    var body: some View {
+        List {
+            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["meals"] { Text(error).foregroundStyle(.red) }
+            if let balance = diary.mealBalance?.balance { LabeledContent("Баланс", value: String(format: "%.2f ₽", Double(balance) / 100)) }
+            if let limit = diary.mealBalance?.expenseConstraints?.expenseDayLimit { LabeledContent("Лимит в день", value: String(format: "%.2f ₽", limit)) }
+            Section("Покупки") {
+                if let error = diary.servicesErrors["orders"] { Text(error).foregroundStyle(.red) }
+                ForEach(diary.mealOrders) { order in VStack(alignment: .leading, spacing: 4) { Text(order.items?.first?.complex?.name ?? order.items?.first?.dish?.name ?? "Покупка"); if let amount = order.price ?? order.totalPrice { Text(String(format: "%.2f ₽", Double(amount) / 100)).foregroundStyle(.secondary) }; if let date = order.createdAt { Text(date).font(.caption).foregroundStyle(.secondary) } } }
+            }
+        }.navigationTitle("Питание").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+    }
+}
+struct PortfolioView: View {
+    @EnvironmentObject var diary: Diary
+    var body: some View {
+        List {
+            if let error = diary.servicesErrors["identity"] { Text(error).foregroundStyle(.red) }
+            Section("Достижения") { if let error = diary.servicesErrors["rewards"] { Text(error).foregroundStyle(.red) }; ForEach(diary.rewards) { item in portfolioRow(item) } }
+            Section("Мероприятия") { if let error = diary.servicesErrors["events"] { Text(error).foregroundStyle(.red) }; ForEach(diary.events) { item in portfolioRow(item) } }
+        }.navigationTitle("Портфолио").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+    }
+    private func portfolioRow(_ item: PortfolioItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) { Text(item.name ?? "Без названия").font(.headline); if let text = item.description { Text(text) }; if let date = item.date ?? item.startDate { Text(date).font(.caption).foregroundStyle(.secondary) } }
     }
 }
 struct SubjectDetail: View {
