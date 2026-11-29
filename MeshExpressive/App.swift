@@ -12,6 +12,7 @@ struct Student: Decodable, Identifiable {
     var title: String { [first_name, last_name].compactMap { $0 }.joined(separator: " ") }
 }
 struct ProfileResponse: Decodable { let profile: Student?; let children: [Student]? }
+struct ProfileCandidate: Decodable { let id: Int64; let type: String? }
 struct Lesson: Decodable, Identifiable {
     let id: String
     let subject_name: String?
@@ -153,6 +154,10 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+        if path.contains("/acl/") || path.hasPrefix("/api/ej/") {
+            req.setValue(token, forHTTPHeaderField: "Auth-Token")
+            req.setValue("MOBILE", forHTTPHeaderField: "Partner-Source-Id")
+        }
         if path.hasPrefix("/api/portfolio/") { req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie") }
         let rowDigits = profileID + (query["student_id"] ?? "")
         let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
@@ -176,6 +181,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
                 let newToken = try await task.value
                 refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
+                if path.contains("/acl/") || path.hasPrefix("/api/ej/") { req.setValue(newToken, forHTTPHeaderField: "Auth-Token") }
                 (data, response) = try await URLSession.shared.data(for: req)
             } catch { refreshTask = nil; throw error }
         }
@@ -186,7 +192,19 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         return decoded
     }
     func loadProfile() async throws {
-        let result: ProfileResponse = try await get("profile")
+        if profileID == "0", let candidates: [ProfileCandidate] = try? await get("/api/ej/acl/v1/mod-acl/users/profile_info"), let first = candidates.sorted(by: { ($0.type == "StudentProfile" ? 0 : 1) < ($1.type == "StudentProfile" ? 0 : 1) }).first(where: { $0.id > 0 }) { profileID = String(first.id); try SecureStore.save(profileID, key: "profile_id") }
+        let result: ProfileResponse
+        do { result = try await get("profile") }
+        catch {
+            let candidates: [ProfileCandidate] = try await get("/api/ej/acl/v1/mod-acl/users/profile_info")
+            var loaded: ProfileResponse?
+            for candidate in candidates where candidate.id > 0 {
+                profileID = String(candidate.id)
+                if let possible: ProfileResponse = try? await get("profile"), possible.profile != nil || !(possible.children ?? []).isEmpty { loaded = possible; break }
+            }
+            guard let loaded else { throw error }
+            result = loaded
+        }
         if let profile = result.profile { profileID = String(profile.id); try SecureStore.save(profileID, key: "profile_id") }
         students = result.children ?? []
         student = students.first ?? result.profile
