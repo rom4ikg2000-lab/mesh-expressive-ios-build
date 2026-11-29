@@ -2,6 +2,14 @@ name: MeshExpressive
 options:
   deploymentTarget:
     iOS: '16.0'
+schemes:
+  MeshExpressive:
+    build:
+      targets:
+        MeshExpressive: all
+        MeshExpressiveTests: [test]
+    test:
+      targets: [MeshExpressiveTests]
 targets:
   MeshExpressive:
     type: application
@@ -20,4 +28,15 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLSchemes: [dnevnik-mes]
         UILaunchScreen: {}
+  MeshExpressiveTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [MeshExpressiveTests]
+    dependencies:
+      - target: MeshExpressive
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: ru.mesh.expressive.ios.tests
+        SWIFT_VERSION: '5.0'
 
