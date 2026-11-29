@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 struct Student: Decodable, Identifiable {
     let id: Int64
@@ -59,12 +60,19 @@ struct MealOrderResponse: Decodable { let orders: [MealOrder]? }
 struct MealOrder: Decodable, Identifiable { let orderId: Int64?; let createdAt: String?; let price: Int?; let totalPrice: Int?; let items: [MealOrderItem]?; var id: Int64 { orderId ?? 0 } }
 struct MealOrderItem: Decodable { let complex: MealDish?; let dish: MealDish? }
 struct MealDish: Decodable { let name: String?; let price: Int? }
+struct ClassRank: Decodable, Identifiable {
+    let personId: String?
+    let rank: ClassRankDetail?
+    var id: String { personId ?? UUID().uuidString }
+}
+struct ClassRankDetail: Decodable { let rankPlace: Int?; let averageMarkFive: Double?; let rankStatus: String? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
 
 @MainActor final class Diary: ObservableObject {
     @Published var token: String? = SecureStore.load("mesh_token")
     @Published var error: String?
     @Published var busy = false
+    @Published var offline = false
     @Published var students: [Student] = []
     @Published var student: Student?
     @Published var lessons: [Lesson] = []
@@ -77,6 +85,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     @Published var events: [PortfolioItem] = []
     @Published var mealBalance: MealBalance?
     @Published var mealOrders: [MealOrder] = []
+    @Published var ranks: [ClassRank] = []
     @Published var servicesErrors: [String: String] = [:]
     @Published var additionalError: String?
     @Published var date = Date()
@@ -92,7 +101,23 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     }
     func logout() {
         for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
-        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; servicesErrors = [:]; error = nil
+        try? FileManager.default.removeItem(at: cacheDirectory)
+        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; ranks = []; servicesErrors = [:]; error = nil; offline = false
+    }
+    private var cacheDirectory: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("diary-cache", isDirectory: true) }
+    private func cacheURL(_ url: URL) -> URL {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let sortedItems = components?.queryItems?.sorted { ($0.name, $0.value ?? "") < ($1.name, $1.value ?? "") }
+        components?.queryItems = sortedItems
+        let identity = (url.path.hasSuffix("/profile") ? "profile" : profileID) + "|" + (components?.string ?? url.absoluteString)
+        let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return cacheDirectory.appendingPathComponent(digest)
+    }
+    private func cache(_ data: Data, for url: URL) {
+        do {
+            try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            try data.write(to: cacheURL(url), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { /* A cache failure must not affect a successful server request. */ }
     }
     private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
@@ -112,7 +137,17 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         let rowDigits = profileID + (query["student_id"] ?? "")
         let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
         req.setValue(profileID == "0" && query["student_id"] == nil ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
-        var (data, response) = try await URLSession.shared.data(for: req)
+        var data: Data
+        var response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: req) }
+        catch {
+            if let network = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code), let stored = try? Data(contentsOf: cacheURL(url)) {
+                let decoded = try JSONDecoder().decode(T.self, from: stored)
+                offline = true
+                return decoded
+            }
+            throw error
+        }
         if (response as? HTTPURLResponse)?.statusCode == 401 {
             let task: Task<String, Error>
             if let existing = refreshTask { task = existing }
@@ -126,7 +161,9 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
-        return try JSONDecoder().decode(T.self, from: data)
+        let decoded = try JSONDecoder().decode(T.self, from: data)
+        cache(data, for: url)
+        return decoded
     }
     func loadProfile() async throws {
         let result: ProfileResponse = try await get("profile")
@@ -138,7 +175,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     }
     func refresh() async {
         guard let student else { return }
-        busy = true; error = nil; defer { busy = false }
+        busy = true; error = nil; offline = false; defer { busy = false }
         let day = formatter.string(from: date), id = String(student.id)
         let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
         let end = formatter.string(from: Calendar.current.date(byAdding: .day, value: 30, to: date) ?? date)
@@ -188,6 +225,10 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         catch { servicesErrors["meals"] = error.localizedDescription }
         do { let result: MealOrderResponse = try await get("/api/food/meals/v3/orders", query: ["clientId": jsonObject, "from": start, "to": end]); mealOrders = result.orders ?? [] }
         catch { servicesErrors["orders"] = error.localizedDescription }
+        if let classId = student.class_unit_id, classId > 0 {
+            do { ranks = try await get("/api/ej/rating/v1/rank/class", query: ["personId": guid, "classUnitId": String(classId), "date": end]) }
+            catch { servicesErrors["rank"] = error.localizedDescription }
+        } else { servicesErrors["rank"] = "В профиле отсутствует идентификатор класса." }
     }
 }
 
@@ -232,9 +273,11 @@ struct ContentView: View {
                             NavigationLink("Проходы в школу") { VisitsView() }
                             NavigationLink("Питание") { MealsView() }
                             NavigationLink("Портфолио") { PortfolioView() }
+                            NavigationLink("Рейтинг класса") { RankView() }
                             if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
                             if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
                             if let error = diary.error { Text(error).foregroundStyle(.red) }
+                            if diary.offline { Text("Нет сети: показаны сохранённые данные.").foregroundStyle(.secondary) }
                             Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
                             Button("Выйти", role: .destructive) { diary.logout() }
                         }.navigationTitle("Профиль")
@@ -288,6 +331,20 @@ struct PortfolioView: View {
     }
     private func portfolioRow(_ item: PortfolioItem) -> some View {
         VStack(alignment: .leading, spacing: 4) { Text(item.name ?? "Без названия").font(.headline); if let text = item.description { Text(text) }; if let date = item.date ?? item.startDate { Text(date).font(.caption).foregroundStyle(.secondary) } }
+    }
+}
+struct RankView: View {
+    @EnvironmentObject var diary: Diary
+    var body: some View {
+        List {
+            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["rank"] { Text(error).foregroundStyle(.red) }
+            ForEach(Array(diary.ranks.enumerated()), id: \.offset) { index, item in
+                HStack {
+                    Text(item.rank?.rankPlace.map(String.init) ?? "—").font(.headline).frame(width: 35)
+                    VStack(alignment: .leading) { Text(item.personId == diary.student?.contingent_guid ? "Вы" : "Ученик \(index + 1)"); if let average = item.rank?.averageMarkFive { Text(String(format: "Средний балл: %.2f", average)).font(.caption).foregroundStyle(.secondary) } }
+                }
+            }
+        }.navigationTitle("Рейтинг класса").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
     }
 }
 struct SubjectDetail: View {
