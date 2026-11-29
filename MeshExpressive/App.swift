@@ -30,6 +30,21 @@ struct Mark: Decodable, Identifiable {
     let date: String?
     let control_form_name: String?
 }
+struct SubjectAverage: Decodable, Identifiable {
+    let subject_id: Int64?
+    let subject_name: String?
+    let average: String?
+    let count: Int?
+    let marks: [Mark]?
+    var id: String { "\(subject_id ?? 0)-\(subject_name ?? "")" }
+}
+struct AttendanceDay: Decodable, Identifiable {
+    let date: String
+    let summary: String?
+    let description: String?
+    var id: String { date }
+}
+struct AttendanceResponse: Decodable { let attendance: [AttendanceDay]? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
 
 @MainActor final class Diary: ObservableObject {
@@ -41,6 +56,9 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     @Published var lessons: [Lesson] = []
     @Published var homeworks: [Homework] = []
     @Published var marks: [Mark] = []
+    @Published var subjects: [SubjectAverage] = []
+    @Published var attendance: [AttendanceDay] = []
+    @Published var additionalError: String?
     @Published var date = Date()
     private let auth = MeshAuth()
     private var refreshTask: Task<String, Error>?
@@ -54,7 +72,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     }
     func logout() {
         for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
-        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; error = nil
+        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; error = nil
     }
     private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
@@ -109,6 +127,12 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
             let (ls, hs, ms) = try await (l, h, m)
             lessons = ls; homeworks = hs.payload ?? []; marks = ms.payload ?? []
         } catch { self.error = error.localizedDescription }
+        do {
+            async let averages: Payload<SubjectAverage> = try get("subject_marks/short", query: ["student_id": id])
+            async let attendanceResult: AttendanceResponse = try get("attendance", query: ["student_id": id, "from": start, "to": end])
+            let (a, b) = try await (averages, attendanceResult)
+            subjects = a.payload ?? []; attendance = b.attendance ?? []; additionalError = nil
+        } catch { additionalError = error.localizedDescription }
     }
     func setHomeworkDone(_ homework: Homework) async {
         guard let id = homework.homework_entry_student_id, let token else { return }
@@ -157,10 +181,14 @@ struct ContentView: View {
                         List(diary.homeworks) { homework in HStack(alignment: .top) { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text) }; Text([homework.date, homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }; Spacer(); if homework.homework_entry_student_id != nil { Button { Task { await diary.setHomeworkDone(homework) } } label: { Image(systemName: homework.is_done == true ? "checkmark.circle.fill" : "circle").font(.title2) }.buttonStyle(.plain).accessibilityLabel(homework.is_done == true ? "Отметить невыполненным" : "Отметить выполненным") } } }.navigationTitle("Задания").refreshable { await diary.refresh() }
                     }.tabItem { Label("Задания", systemImage: "checklist") }
                     NavigationStack {
-                        List(diary.marks) { mark in HStack { Text(mark.value ?? "—").font(.title2.bold()).foregroundStyle(.indigo).frame(width: 40); VStack(alignment: .leading) { Text(mark.subject_name ?? "Предмет"); Text([mark.date, mark.control_form_name].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }.navigationTitle("Оценки").refreshable { await diary.refresh() }
+                        List {
+                            if !diary.subjects.isEmpty { Section("Предметы") { ForEach(diary.subjects) { subject in NavigationLink { SubjectDetail(subject: subject) } label: { HStack { Text(subject.subject_name ?? "Предмет"); Spacer(); Text(subject.average ?? "—").foregroundStyle(.secondary) } } } } }
+                            Section("Последние оценки") { ForEach(diary.marks) { mark in HStack { Text(mark.value ?? "—").font(.title2.bold()).foregroundStyle(.indigo).frame(width: 40); VStack(alignment: .leading) { Text(mark.subject_name ?? "Предмет"); Text([mark.date, mark.control_form_name].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } } }
+                        }.navigationTitle("Оценки").refreshable { await diary.refresh() }
                     }.tabItem { Label("Оценки", systemImage: "star") }
                     NavigationStack {
                         Form {
+                            NavigationLink("Посещаемость") { AttendanceView() }
                             if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
                             if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
                             if let error = diary.error { Text(error).foregroundStyle(.red) }
@@ -171,6 +199,29 @@ struct ContentView: View {
                 }.task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
             }
         }.tint(.indigo)
+    }
+}
+struct AttendanceView: View {
+    @EnvironmentObject var diary: Diary
+    var body: some View {
+        List {
+            if let message = diary.additionalError { Text(message).foregroundStyle(.red) }
+            if diary.attendance.isEmpty && diary.additionalError == nil { Text("Нет записей за выбранный период").foregroundStyle(.secondary) }
+            ForEach(diary.attendance) { day in VStack(alignment: .leading, spacing: 4) { Text(day.date).font(.headline); if let summary = day.summary { Text(summary) }; if let detail = day.description { Text(detail).foregroundStyle(.secondary) } } }
+        }.navigationTitle("Посещаемость").refreshable { await diary.refresh() }
+    }
+}
+struct SubjectDetail: View {
+    let subject: SubjectAverage
+    @State private var target = 4.5
+    var body: some View {
+        List {
+            Section("Успеваемость") {
+                LabeledContent("Средний балл", value: subject.average ?? "—")
+                if let count = subject.count { LabeledContent("Оценок", value: String(count)) }
+            }
+            Section("Оценки") { ForEach(subject.marks ?? []) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date ?? "").foregroundStyle(.secondary) } } }
+        }.navigationTitle(subject.subject_name ?? "Предмет")
     }
 }
 
