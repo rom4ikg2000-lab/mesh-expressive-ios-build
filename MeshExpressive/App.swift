@@ -43,6 +43,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     @Published var marks: [Mark] = []
     @Published var date = Date()
     private let auth = MeshAuth()
+    private var refreshTask: Task<String, Error>?
     private var profileID = SecureStore.load("profile_id") ?? "0"
     private let formatter: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f }()
 
@@ -52,7 +53,8 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         catch { self.error = error.localizedDescription }
     }
     func logout() {
-        SecureStore.delete("mesh_token"); SecureStore.delete("profile_id"); token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; error = nil
+        for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
+        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; error = nil
     }
     private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
@@ -70,7 +72,18 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         let rowDigits = profileID + (query["student_id"] ?? "")
         let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
         req.setValue(profileID == "0" && query["student_id"] == nil ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
-        let (data, response) = try await URLSession.shared.data(for: req)
+        var (data, response) = try await URLSession.shared.data(for: req)
+        if (response as? HTTPURLResponse)?.statusCode == 401 {
+            let task: Task<String, Error>
+            if let existing = refreshTask { task = existing }
+            else { task = Task { try await auth.refresh() }; refreshTask = task }
+            do {
+                let newToken = try await task.value
+                refreshTask = nil; self.token = newToken
+                req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
+                (data, response) = try await URLSession.shared.data(for: req)
+            } catch { refreshTask = nil; throw error }
+        }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
         return try JSONDecoder().decode(T.self, from: data)
@@ -95,6 +108,21 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
             async let m: Payload<Mark> = try get("marks", query: ["student_id": id, "from": start, "to": end])
             let (ls, hs, ms) = try await (l, h, m)
             lessons = ls; homeworks = hs.payload ?? []; marks = ms.payload ?? []
+        } catch { self.error = error.localizedDescription }
+    }
+    func setHomeworkDone(_ homework: Homework) async {
+        guard let id = homework.homework_entry_student_id, let token else { return }
+        var req = URLRequest(url: URL(string: "https://school.mos.ru/api/family/mobile/v1/homeworks/\(id)/done")!)
+        req.httpMethod = homework.is_done == true ? "DELETE" : "POST"
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
+        req.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+            guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+            await refresh()
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -126,7 +154,7 @@ struct ContentView: View {
                         }.navigationTitle("Расписание").refreshable { await diary.refresh() }
                     }.tabItem { Label("Расписание", systemImage: "calendar") }
                     NavigationStack {
-                        List(diary.homeworks) { homework in VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text) }; Text([homework.date, homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } }.navigationTitle("Задания").refreshable { await diary.refresh() }
+                        List(diary.homeworks) { homework in HStack(alignment: .top) { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text) }; Text([homework.date, homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }; Spacer(); if homework.homework_entry_student_id != nil { Button { Task { await diary.setHomeworkDone(homework) } } label: { Image(systemName: homework.is_done == true ? "checkmark.circle.fill" : "circle").font(.title2) }.buttonStyle(.plain).accessibilityLabel(homework.is_done == true ? "Отметить невыполненным" : "Отметить выполненным") } } }.navigationTitle("Задания").refreshable { await diary.refresh() }
                     }.tabItem { Label("Задания", systemImage: "checklist") }
                     NavigationStack {
                         List(diary.marks) { mark in HStack { Text(mark.value ?? "—").font(.title2.bold()).foregroundStyle(.indigo).frame(width: 40); VStack(alignment: .leading) { Text(mark.subject_name ?? "Предмет"); Text([mark.date, mark.control_form_name].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }.navigationTitle("Оценки").refreshable { await diary.refresh() }
