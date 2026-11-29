@@ -90,7 +90,31 @@ enum SecureStore {
         let data = mesh["user_authentication_for_mobile_response"] as? [String: Any] ?? mesh
         guard let token = (data["mesh_access_token"] ?? data["token"] ?? data["access_token"]) as? String, !token.isEmpty else { throw AuthError.missingToken }
         try SecureStore.save(token, key: "mesh_token")
+        if let refresh = (data["mesh_refresh_token"] ?? data["refreshToken"] ?? data["refresh_token"]) as? String { try SecureStore.save(refresh, key: "mesh_refresh") }
+        if let refresh = mos["refresh_token"] as? String { try SecureStore.save(refresh, key: "mos_refresh"); try SecureStore.save(clientID, key: "client_id"); try SecureStore.save(secret, key: "client_secret") }
         if let id = data["profile_id"] ?? mesh["profile_id"] { try SecureStore.save("\(id)", key: "profile_id") }
+        return token
+    }
+
+    func refresh() async throws -> String {
+        if let refresh = SecureStore.load("mesh_refresh") {
+            var form = URLComponents(); form.queryItems = [URLQueryItem(name: "refresh_token", value: refresh)]
+            if let response = try? await request("https://school.mos.ru/v3/token/refresh", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Content-Type": "application/x-www-form-urlencoded"]), let token = try? saveResponse(response) { return token }
+        }
+        guard let refresh = SecureStore.load("mos_refresh"), let id = SecureStore.load("client_id"), let secret = SecureStore.load("client_secret") else { throw AuthError.missingToken }
+        var form = URLComponents(); form.queryItems = [URLQueryItem(name: "grant_type", value: "refresh_token"), URLQueryItem(name: "refresh_token", value: refresh)]
+        let basic = Data("\(id):\(secret)".utf8).base64EncodedString()
+        let mos = try await request("https://login.mos.ru/sps/oauth/te", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Authorization": "Basic \(basic)", "Content-Type": "application/x-www-form-urlencoded"])
+        guard let access = mos["access_token"] as? String else { throw AuthError.missingToken }
+        if let next = mos["refresh_token"] as? String { try SecureStore.save(next, key: "mos_refresh") }
+        let body = try JSONSerialization.data(withJSONObject: ["user_authentication_for_mobile_request": ["mos_access_token": access]])
+        return try saveResponse(await request("https://school.mos.ru/v3/auth/sudir/auth", body: body, headers: ["Content-Type": "application/json"]))
+    }
+    private func saveResponse(_ response: [String: Any]) throws -> String {
+        let data = response["user_authentication_for_mobile_response"] as? [String: Any] ?? response
+        guard let token = (data["mesh_access_token"] ?? data["token"] ?? data["access_token"]) as? String, !token.isEmpty else { throw AuthError.missingToken }
+        try SecureStore.save(token, key: "mesh_token")
+        if let refresh = (data["mesh_refresh_token"] ?? data["refreshToken"] ?? data["refresh_token"]) as? String { try SecureStore.save(refresh, key: "mesh_refresh") }
         return token
     }
 }
