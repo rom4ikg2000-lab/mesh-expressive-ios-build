@@ -1,0 +1,97 @@
+import Foundation
+import AuthenticationServices
+import CryptoKit
+import Security
+import UIKit
+
+enum AuthError: LocalizedError {
+    case invalidResponse, invalidState, missingCode, server(Int), missingToken
+    var errorDescription: String? {
+        switch self {
+        case .invalidResponse: return "Некорректный ответ сервера."
+        case .invalidState: return "Не удалось проверить ответ авторизации. Попробуйте войти ещё раз."
+        case .missingCode: return "Сервер входа не вернул код авторизации."
+        case .server(let status): return "Сервер вернул ошибку HTTP \(status)."
+        case .missingToken: return "Сервер не вернул токен МЭШ."
+        }
+    }
+}
+
+enum SecureStore {
+    static func save(_ value: String, key: String) throws {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "ru.mesh.expressive.ios", kSecAttrAccount as String: key]
+        SecItemDelete(query as CFDictionary)
+        var item = query
+        item[kSecValueData as String] = Data(value.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+    static func load(_ key: String) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "ru.mesh.expressive.ios", kSecAttrAccount as String: key, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    static func delete(_ key: String) {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "ru.mesh.expressive.ios", kSecAttrAccount as String: key] as CFDictionary)
+    }
+}
+
+@MainActor final class MeshAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var webSession: ASWebAuthenticationSession?
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
+    }
+    private func random() throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw AuthError.invalidResponse }
+        return Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+    private func request(_ url: String, body: Data, headers: [String: String]) async throws -> [String: Any] {
+        guard let url = URL(string: url) else { throw AuthError.invalidResponse }
+        var req = URLRequest(url: url); req.httpMethod = "POST"; req.httpBody = body
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthError.invalidResponse }
+        return obj
+    }
+    func login() async throws -> String {
+        let registration = try JSONSerialization.data(withJSONObject: ["software_id": "dnevnik-mes", "device_type": "android_phone", "software_statement": MeshConfig.statement])
+        let client = try await request("https://login.mos.ru/sps/oauth/register", body: registration, headers: ["Authorization": "Bearer \(MeshConfig.initialToken)", "Content-Type": "application/json"])
+        guard let clientID = client["client_id"] as? String, let secret = client["client_secret"] as? String else { throw AuthError.invalidResponse }
+        let verifier = try random(), state = try random()
+        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let redirect = "dnevnik-mes://oauth2redirect"
+        var components = URLComponents(string: "https://login.mos.ru/sps/oauth/ae")!
+        components.queryItems = ["scope": "birthday contacts openid profile snils blitz_change_password blitz_user_rights blitz_qr_auth", "access_type": "offline", "response_type": "code", "state": state, "client_id": clientID, "redirect_uri": redirect, "prompt": "login", "code_challenge": challenge, "code_challenge_method": "S256"].map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = components.url else { throw AuthError.invalidResponse }
+        let callback: URL = try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "dnevnik-mes") { callback, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let callback { continuation.resume(returning: callback) }
+                else { continuation.resume(throwing: AuthError.invalidResponse) }
+            }
+            session.presentationContextProvider = self
+            self.webSession = session
+            if !session.start() { continuation.resume(throwing: AuthError.invalidResponse) }
+        }
+        let params = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard params.first(where: { $0.name == "state" })?.value == state else { throw AuthError.invalidState }
+        guard let code = params.first(where: { $0.name == "code" })?.value else { throw AuthError.missingCode }
+        var form = URLComponents(); form.queryItems = ["grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "code_verifier": verifier].map { URLQueryItem(name: $0.key, value: $0.value) }
+        let basic = Data("\(clientID):\(secret)".utf8).base64EncodedString()
+        let mos = try await request("https://login.mos.ru/sps/oauth/te", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Authorization": "Basic \(basic)", "Content-Type": "application/x-www-form-urlencoded"])
+        guard let access = mos["access_token"] as? String else { throw AuthError.missingToken }
+        let body = try JSONSerialization.data(withJSONObject: ["user_authentication_for_mobile_request": ["mos_access_token": access]])
+        let mesh = try await request("https://school.mos.ru/v3/auth/sudir/auth", body: body, headers: ["Content-Type": "application/json"])
+        let data = mesh["user_authentication_for_mobile_response"] as? [String: Any] ?? mesh
+        guard let token = (data["mesh_access_token"] ?? data["token"] ?? data["access_token"]) as? String, !token.isEmpty else { throw AuthError.missingToken }
+        try SecureStore.save(token, key: "mesh_token")
+        if let id = data["profile_id"] ?? mesh["profile_id"] { try SecureStore.save("\(id)", key: "profile_id") }
+        return token
+    }
+}
+
