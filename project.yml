@@ -1,0 +1,23 @@
+name: MeshExpressive
+options:
+  deploymentTarget:
+    iOS: '16.0'
+targets:
+  MeshExpressive:
+    type: application
+    platform: iOS
+    sources: [MeshExpressive]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.mesh.expressive.ios
+        SWIFT_VERSION: '5.0'
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Дневник
+        TARGETED_DEVICE_FAMILY: '1'
+    info:
+      path: MeshExpressive/Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [dnevnik-mes]
+        UILaunchScreen: {}
+
