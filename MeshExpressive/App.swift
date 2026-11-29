@@ -1,5 +1,6 @@
 import SwiftUI
 import CryptoKit
+import UniformTypeIdentifiers
 
 struct Student: Decodable, Identifiable {
     let id: Int64
@@ -12,20 +13,39 @@ struct Student: Decodable, Identifiable {
 }
 struct ProfileResponse: Decodable { let profile: Student?; let children: [Student]? }
 struct Lesson: Decodable, Identifiable {
-    let id: Int64
+    let id: String
     let subject_name: String?
     let begin_time: String?
     let end_time: String?
     let room_name: String?
+    enum CodingKeys: String, CodingKey { case id, subject_name, begin_time, end_time, room_name }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let number = try? c.decode(Int64.self, forKey: .id) { id = String(number) }
+        else { id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString }
+        subject_name = try c.decodeIfPresent(String.self, forKey: .subject_name)
+        begin_time = try c.decodeIfPresent(String.self, forKey: .begin_time)
+        end_time = try c.decodeIfPresent(String.self, forKey: .end_time)
+        room_name = try c.decodeIfPresent(String.self, forKey: .room_name)
+    }
 }
+struct LessonTeacher: Decodable { let first_name: String?; let last_name: String?; let middle_name: String? }
+struct LessonDetail: Decodable { let subject_name: String?; let room_number: String?; let room_name: String?; let building_name: String?; let teacher: LessonTeacher?; let details: LessonInner?; let lesson_homeworks: [LessonHomework]?; let marks: [LessonMark]? }
+struct LessonInner: Decodable { let lesson_topic: String?; let additional_materials: [LessonMaterial]? }
+struct LessonHomework: Decodable { let homework: String?; let is_done: Bool?; let additional_materials: [LessonMaterial]? }
+struct LessonMark: Decodable { let value: String?; let weight: Double?; let comment: String?; let control_form_name: String? }
+struct LessonMaterial: Decodable { let title: String?; let type_name: String?; let urls: [LessonMaterialURL]? }
+struct LessonMaterialURL: Decodable { let url: String?; let type: String? }
 struct Homework: Decodable, Identifiable {
     let homework_entry_student_id: Int64?
     let subject_name: String?
     let description: String?
     let date: String?
     let is_done: Bool?
+    let attachments: [HomeworkAttachment]?
     var id: Int64 { homework_entry_student_id ?? 0 }
 }
+struct HomeworkAttachment: Decodable { let id: Int64?; let file_id: Int64?; let name: String?; let file_name: String?; let link: String?; let url: String? }
 struct Mark: Decodable, Identifiable {
     let id: Int64
     let value: String?
@@ -207,6 +227,33 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
+    func loadLesson(_ lesson: Lesson) async throws -> LessonDetail {
+        guard let student else { throw AuthError.invalidResponse }
+        guard Int64(lesson.id) != nil else { throw AuthError.invalidResponse }
+        return try await get("lesson_schedule_items/\(lesson.id)", query: ["student_id": String(student.id), "person_id": String(student.id), "type": "PLAN"])
+    }
+    func uploadHomework(_ homework: Homework, file: URL) async throws {
+        guard let id = homework.homework_entry_student_id, let token else { throw AuthError.invalidResponse }
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        let bytes = try Data(contentsOf: file)
+        let boundary = "Mesh-" + UUID().uuidString
+        let filename = file.lastPathComponent.replacingOccurrences(of: "\"", with: "_").replacingOccurrences(of: "\r", with: "_").replacingOccurrences(of: "\n", with: "_")
+        let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"multipartFile\"; filename=\"\(filename)\"\r\nContent-Type: \(mime)\r\n\r\n".utf8)
+        body.append(bytes); body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        var request = URLRequest(url: URL(string: "https://school.mos.ru/api/family/mobile/v1/homeworks/\(id)/attachment?type=lesson")!)
+        request.httpMethod = "POST"; request.httpBody = body
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
+        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        await refresh()
+    }
     func refreshServices() async {
         guard let student else { return }
         guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
@@ -255,11 +302,11 @@ struct ContentView: View {
                         List {
                             DatePicker("Дата", selection: $diary.date, displayedComponents: .date).onChange(of: diary.date) { _ in Task { await diary.refresh() } }
                             if diary.lessons.isEmpty && !diary.busy { Text("Нет занятий за выбранный день").foregroundStyle(.secondary) }
-                            ForEach(diary.lessons) { lesson in VStack(alignment: .leading, spacing: 5) { Text(lesson.subject_name ?? "Урок").font(.headline); Text([lesson.begin_time, lesson.end_time, lesson.room_name].compactMap { $0 }.joined(separator: "  ")).font(.subheadline).foregroundStyle(.secondary) } }
+                            ForEach(diary.lessons) { lesson in NavigationLink { LessonView(lesson: lesson) } label: { VStack(alignment: .leading, spacing: 5) { Text(lesson.subject_name ?? "Урок").font(.headline); Text([lesson.begin_time, lesson.end_time, lesson.room_name].compactMap { $0 }.joined(separator: "  ")).font(.subheadline).foregroundStyle(.secondary) } } }
                         }.navigationTitle("Расписание").refreshable { await diary.refresh() }
                     }.tabItem { Label("Расписание", systemImage: "calendar") }
                     NavigationStack {
-                        List(diary.homeworks) { homework in HStack(alignment: .top) { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text) }; Text([homework.date, homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }; Spacer(); if homework.homework_entry_student_id != nil { Button { Task { await diary.setHomeworkDone(homework) } } label: { Image(systemName: homework.is_done == true ? "checkmark.circle.fill" : "circle").font(.title2) }.buttonStyle(.plain).accessibilityLabel(homework.is_done == true ? "Отметить невыполненным" : "Отметить выполненным") } } }.navigationTitle("Задания").refreshable { await diary.refresh() }
+                        List(diary.homeworks) { homework in NavigationLink { HomeworkView(homework: homework) } label: { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text).lineLimit(3) }; Text([homework.date, homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }.navigationTitle("Задания").refreshable { await diary.refresh() }
                     }.tabItem { Label("Задания", systemImage: "checklist") }
                     NavigationStack {
                         List {
@@ -285,6 +332,73 @@ struct ContentView: View {
                 }.task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
             }
         }.tint(.indigo)
+    }
+}
+struct LessonView: View {
+    @EnvironmentObject var diary: Diary
+    let lesson: Lesson
+    @State private var detail: LessonDetail?
+    @State private var error: String?
+    var body: some View {
+        List {
+            if let error { Text(error).foregroundStyle(.red) }
+            if let detail {
+                Section("Урок") {
+                    if let topic = detail.details?.lesson_topic, !topic.isEmpty { LabeledContent("Тема", value: topic) }
+                    if let teacher = detail.teacher { let name = [teacher.last_name, teacher.first_name, teacher.middle_name].compactMap { $0 }.joined(separator: " "); if !name.isEmpty { LabeledContent("Учитель", value: name) } }
+                    if let room = detail.room_name ?? detail.room_number { LabeledContent("Кабинет", value: room) }
+                    if let building = detail.building_name { LabeledContent("Здание", value: building) }
+                }
+                if let marks = detail.marks, !marks.isEmpty { Section("Оценки") { ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in HStack { Text(mark.value ?? "—").font(.headline); Text(mark.control_form_name ?? ""); Spacer(); if let weight = mark.weight { Text("Вес \(weight, specifier: "%.1f")").foregroundStyle(.secondary) } } } } }
+                if let homeworks = detail.lesson_homeworks, !homeworks.isEmpty { Section("Задания") { ForEach(Array(homeworks.enumerated()), id: \.offset) { _, item in VStack(alignment: .leading) { Text(item.homework ?? "Задание"); if item.is_done == true { Text("Выполнено").font(.caption).foregroundStyle(.secondary) }; materialLinks(item.additional_materials ?? []) } } } }
+                if let materials = detail.details?.additional_materials, !materials.isEmpty { Section("Материалы") { materialLinks(materials) } }
+            } else if error == nil { ProgressView() }
+        }.navigationTitle(lesson.subject_name ?? "Урок").task { do { detail = try await diary.loadLesson(lesson) } catch { self.error = error.localizedDescription } }
+    }
+    private func materialLinks(_ materials: [LessonMaterial]) -> some View {
+        ForEach(Array(materials.enumerated()), id: \.offset) { _, material in
+            ForEach(Array((material.urls ?? []).enumerated()), id: \.offset) { _, item in
+                if let raw = item.url, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? "") { Link(material.title ?? item.type ?? "Открыть материал", destination: url) }
+            }
+        }
+    }
+}
+struct HomeworkView: View {
+    @EnvironmentObject var diary: Diary
+    let homework: Homework
+    @State private var showFilePicker = false
+    @State private var uploading = false
+    @State private var resultMessage: String?
+    private var current: Homework { diary.homeworks.first { $0.homework_entry_student_id == homework.homework_entry_student_id } ?? homework }
+    var body: some View {
+        List {
+            Section("Задание") { Text(current.description ?? "Описание отсутствует"); if let date = current.date { LabeledContent("Дата", value: date) } }
+            if let attachments = current.attachments, !attachments.isEmpty {
+                Section("Вложения") {
+                    ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
+                        if let raw = attachment.url ?? attachment.link, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? "") { Link(attachment.name ?? attachment.file_name ?? "Открыть вложение", destination: url) }
+                        else { Text(attachment.name ?? attachment.file_name ?? "Вложение") }
+                    }
+                }
+            }
+            Section {
+                if current.homework_entry_student_id != nil {
+                    Button(current.is_done == true ? "Отметить невыполненным" : "Отметить выполненным") { Task { await diary.setHomeworkDone(current) } }
+                    Button("Прикрепить файл") { showFilePicker = true }.disabled(uploading)
+                }
+                if uploading { ProgressView("Загрузка файла") }
+                if let resultMessage { Text(resultMessage).font(.footnote) }
+                if let error = diary.error { Text(error).foregroundStyle(.red).font(.footnote) }
+            }
+        }.navigationTitle(current.subject_name ?? "Задание")
+        .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.item]) { result in
+            switch result {
+            case .failure(let error): resultMessage = error.localizedDescription
+            case .success(let url):
+                uploading = true; resultMessage = nil
+                Task { do { try await diary.uploadHomework(current, file: url); resultMessage = "Файл прикреплён." } catch { resultMessage = error.localizedDescription }; uploading = false }
+            }
+        }
     }
 }
 struct AttendanceView: View {
