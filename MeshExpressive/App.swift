@@ -87,6 +87,7 @@ struct ClassRank: Decodable, Identifiable {
     var id: String { personId ?? UUID().uuidString }
 }
 struct ClassRankDetail: Decodable { let rankPlace: Int?; let averageMarkFive: Double?; let rankStatus: String? }
+struct GameProfile: Decodable { let id: Int64?; let gamificationId: String?; let firstName: String?; let lastName: String?; let balance: Int?; let spentPoints: Int?; let level: Int?; let points: Int?; let nextLevelXp: Int? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
 
 @MainActor final class Diary: ObservableObject {
@@ -107,6 +108,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     @Published var mealBalance: MealBalance?
     @Published var mealOrders: [MealOrder] = []
     @Published var ranks: [ClassRank] = []
+    @Published var gameProfile: GameProfile?
     @Published var servicesErrors: [String: String] = [:]
     @Published var additionalError: String?
     @Published var date = Date()
@@ -123,7 +125,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     func logout() {
         for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
         try? FileManager.default.removeItem(at: cacheDirectory)
-        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; ranks = []; servicesErrors = [:]; error = nil; offline = false
+        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; ranks = []; gameProfile = nil; servicesErrors = [:]; error = nil; offline = false
     }
     private var cacheDirectory: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("diary-cache", isDirectory: true) }
     private func cacheURL(_ url: URL) -> URL {
@@ -272,6 +274,21 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
         await refresh()
     }
+    func deleteHomeworkAttachment(_ homework: Homework, attachment: HomeworkAttachment) async throws {
+        guard let homeworkID = homework.homework_entry_student_id, let fileID = attachment.file_id ?? attachment.id, let token else { throw AuthError.invalidResponse }
+        var components = URLComponents(string: "https://school.mos.ru/api/family/mobile/v1/homeworks/\(homeworkID)/attachment")!
+        components.queryItems = [URLQueryItem(name: "attachment_ids", value: String(fileID)), URLQueryItem(name: "type", value: "lesson")]
+        guard let url = components.url else { throw AuthError.invalidResponse }
+        var request = URLRequest(url: url); request.httpMethod = "DELETE"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
+        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        await refresh()
+    }
     func refreshServices() async {
         guard let student else { return }
         guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
@@ -294,6 +311,8 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
             do { ranks = try await get("/api/ej/rating/v1/rank/class", query: ["personId": guid, "classUnitId": String(classId), "date": end]) }
             catch { servicesErrors["rank"] = error.localizedDescription }
         } else { servicesErrors["rank"] = "В профиле отсутствует идентификатор класса." }
+        do { gameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid]) }
+        catch { servicesErrors["game"] = error.localizedDescription }
     }
 }
 
@@ -339,6 +358,7 @@ struct ContentView: View {
                             NavigationLink("Питание") { MealsView() }
                             NavigationLink("Портфолио") { PortfolioView() }
                             NavigationLink("Рейтинг класса") { RankView() }
+                            NavigationLink("Звёзды и уровень") { GameProfileView() }
                             if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
                             if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
                             if let error = diary.error { Text(error).foregroundStyle(.red) }
@@ -394,8 +414,10 @@ struct HomeworkView: View {
             if let attachments = current.attachments, !attachments.isEmpty {
                 Section("Вложения") {
                     ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
-                        if let raw = attachment.url ?? attachment.link, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? "") { Link(attachment.name ?? attachment.file_name ?? "Открыть вложение", destination: url) }
-                        else { Text(attachment.name ?? attachment.file_name ?? "Вложение") }
+                        HStack {
+                            if let raw = attachment.url ?? attachment.link, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? "") { Link(attachment.name ?? attachment.file_name ?? "Открыть вложение", destination: url) }
+                            else { Text(attachment.name ?? attachment.file_name ?? "Вложение") }
+                        }.swipeActions { if attachment.file_id != nil || attachment.id != nil { Button("Удалить", role: .destructive) { Task { do { try await diary.deleteHomeworkAttachment(current, attachment: attachment); resultMessage = "Вложение удалено." } catch { resultMessage = error.localizedDescription } } } } }
                     }
                 }
             }
@@ -477,6 +499,21 @@ struct RankView: View {
                 }
             }
         }.navigationTitle("Рейтинг класса").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+    }
+}
+struct GameProfileView: View {
+    @EnvironmentObject var diary: Diary
+    var body: some View {
+        List {
+            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["game"] { Text(error).foregroundStyle(.red) }
+            if let profile = diary.gameProfile {
+                if let balance = profile.balance { LabeledContent("Звёзды", value: String(balance)) }
+                if let spent = profile.spentPoints { LabeledContent("Потрачено", value: String(spent)) }
+                if let level = profile.level { LabeledContent("Уровень", value: String(level)) }
+                if let points = profile.points { LabeledContent("Опыт", value: String(points)) }
+                if let next = profile.nextLevelXp { LabeledContent("Следующий уровень", value: String(next)) }
+            }
+        }.navigationTitle("Звёзды").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
     }
 }
 struct SubjectDetail: View {
