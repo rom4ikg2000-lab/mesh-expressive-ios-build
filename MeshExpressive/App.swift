@@ -908,11 +908,11 @@ struct ContentView: View {
                         Form {
                             Section("Учёба и экзамены") {
                                 if diary.region.isCollege {
-                                    NavigationLink("Зачётная книжка СПО") { GradebookView() }
+                                    NavigationLink("Зачётная книжка СПО") { GradebookView(diary: diary) }
                                 }
                                 NavigationLink("Экзамены и диагностики") { ResultsView() }
                                 NavigationLink("Подготовка к ОГЭ и ЕГЭ") { ExamPrepScreen() }
-                                NavigationLink("Гибкие навыки") { SoftSkillsView() }
+                                NavigationLink("Гибкие навыки") { SoftSkillsView(diary: diary) }
                                 NavigationLink("Посещаемость") { AttendanceView() }
                                 NavigationLink("Проходы в школу") { VisitsView() }
                             }
