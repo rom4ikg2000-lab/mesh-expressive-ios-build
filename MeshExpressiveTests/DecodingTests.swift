@@ -30,6 +30,15 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(lesson.begin_time, "09:15")
         XCTAssertEqual(lesson.eventSource, "PLAN")
     }
+    func testEventDetailMapsHomeworkAndTeacher() throws {
+        let json = #"{"id":7,"teacher":{"first_name":"Анна","last_name":"Иванова"},"homework":{"descriptions":["Прочитать параграф"],"total_count":1,"execute_count":1},"marks":[{"value":"5","weight":2}]}"#
+        let event = try JSONDecoder().decode(CalendarEvent.self, from: Data(json.utf8))
+        let detail = LessonDetail(event: event)
+        XCTAssertEqual(detail.teacher?.last_name, "Иванова")
+        XCTAssertEqual(detail.lesson_homeworks?.first?.homework, "Прочитать параграф")
+        XCTAssertEqual(detail.lesson_homeworks?.first?.is_done, true)
+        XCTAssertEqual(detail.marks?.first?.value, "5")
+    }
     func testVisitWindowsHaveAtMostSevenDaysAndNoOverlap() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
