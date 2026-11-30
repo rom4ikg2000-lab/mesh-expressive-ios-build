@@ -58,18 +58,33 @@ enum SecureStore {
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthError.invalidResponse }
         return obj
     }
-    func login() async throws -> String {
-        let registration = try JSONSerialization.data(withJSONObject: ["software_id": "dnevnik-mes", "device_type": "android_phone", "software_statement": MeshConfig.statement])
-        let client = try await request("https://login.mos.ru/sps/oauth/register", body: registration, headers: ["Authorization": "Bearer \(MeshConfig.initialToken)", "Content-Type": "application/json"])
+    func login(region: RegionConfig = RegionRegistry.current) async throws -> String {
+        if region.isGosuslugiProvider {
+            throw AuthError.missingToken
+        }
+        if !region.usesMosRuOAuth {
+            return try await loginRegional(region: region)
+        }
+        let isCollege = region.isCollege
+        let softwareID = isCollege ? "diary-po" : "dnevnik-mes"
+        let statement = isCollege ? MeshConfig.statementPO : MeshConfig.statement
+        let initToken = isCollege ? MeshConfig.initialTokenPO : MeshConfig.initialToken
+        let scheme = region.deeplinkScheme
+        let redirect = "\(scheme)://oauth2redirect"
+        let scopes = isCollege
+            ? "openid profile snils birthday contacts blitz_qr_auth"
+            : "birthday contacts openid profile snils blitz_change_password blitz_user_rights blitz_qr_auth"
+
+        let registration = try JSONSerialization.data(withJSONObject: ["software_id": softwareID, "device_type": "android_phone", "software_statement": statement])
+        let client = try await request("https://login.mos.ru/sps/oauth/register", body: registration, headers: ["Authorization": "Bearer \(initToken)", "Content-Type": "application/json"])
         guard let clientID = client["client_id"] as? String, let secret = client["client_secret"] as? String else { throw AuthError.invalidResponse }
         let verifier = try random(), state = try random()
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        let redirect = "dnevnik-mes://oauth2redirect"
         var components = URLComponents(string: "https://login.mos.ru/sps/oauth/ae")!
-        components.queryItems = ["scope": "birthday contacts openid profile snils blitz_change_password blitz_user_rights blitz_qr_auth", "access_type": "offline", "response_type": "code", "state": state, "client_id": clientID, "redirect_uri": redirect, "prompt": "login", "code_challenge": challenge, "code_challenge_method": "S256"].map { URLQueryItem(name: $0.key, value: $0.value) }
+        components.queryItems = ["scope": scopes, "access_type": "offline", "response_type": "code", "state": state, "client_id": clientID, "redirect_uri": redirect, "prompt": "login", "code_challenge": challenge, "code_challenge_method": "S256"].map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components.url else { throw AuthError.invalidResponse }
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "dnevnik-mes") { callback, error in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { callback, error in
                 if let error { continuation.resume(throwing: error) }
                 else if let callback { continuation.resume(returning: callback) }
                 else { continuation.resume(throwing: AuthError.invalidResponse) }
@@ -86,7 +101,7 @@ enum SecureStore {
         let mos = try await request("https://login.mos.ru/sps/oauth/te", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Authorization": "Basic \(basic)", "Content-Type": "application/x-www-form-urlencoded"])
         guard let access = mos["access_token"] as? String else { throw AuthError.missingToken }
         let body = try JSONSerialization.data(withJSONObject: ["user_authentication_for_mobile_request": ["mos_access_token": access]])
-        let mesh = try await request("https://school.mos.ru/v3/auth/sudir/auth", body: body, headers: ["Content-Type": "application/json"])
+        let mesh = try await request("\(region.apiSchoolUrl)/v3/auth/sudir/auth", body: body, headers: ["Content-Type": "application/json"])
         let data = mesh["user_authentication_for_mobile_response"] as? [String: Any] ?? mesh
         guard let token = (data["mesh_access_token"] ?? data["token"] ?? data["access_token"]) as? String, !token.isEmpty else { throw AuthError.missingToken }
         try SecureStore.save(token, key: "mesh_token")
@@ -96,12 +111,55 @@ enum SecureStore {
         return token
     }
 
-    func refresh() async throws -> String {
+    private func loginRegional(region: RegionConfig) async throws -> String {
+        let state = try random()
+        let scheme = region.deeplinkScheme
+        let base = region.authBaseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var components = URLComponents(string: "\(base)/v3/auth/esia/login")!
+        components.queryItems = [
+            URLQueryItem(name: "redirect_url", value: "\(scheme)://authRegionRedirect"),
+            URLQueryItem(name: "state", value: state)
+        ]
+        guard let url = components.url else { throw AuthError.invalidResponse }
+        let callback: URL = try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { callback, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let callback { continuation.resume(returning: callback) }
+                else { continuation.resume(throwing: AuthError.invalidResponse) }
+            }
+            session.presentationContextProvider = self
+            self.webSession = session
+            if !session.start() { continuation.resume(throwing: AuthError.invalidResponse) }
+        }
+        let params = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let returnedState = params.first(where: { $0.name == "state" })?.value, returnedState != state {
+            throw AuthError.invalidState
+        }
+        guard let token = params.first(where: { ["token", "access_token", "mesh_access_token"].contains($0.name) })?.value,
+              !token.isEmpty else {
+            throw AuthError.missingToken
+        }
+        try SecureStore.save(token, key: "mesh_token")
+        if let refresh = params.first(where: { ["refresh_token", "mesh_refresh_token"].contains($0.name) })?.value {
+            try SecureStore.save(refresh, key: "mesh_refresh")
+        }
+        return token
+    }
+
+    func saveManualToken(_ raw: String) throws -> String {
+        let cleaned = raw.replacingOccurrences(of: "Bearer ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { throw AuthError.missingToken }
+        try SecureStore.save(cleaned, key: "mesh_token")
+        return cleaned
+    }
+
+    func refresh(region: RegionConfig = RegionRegistry.current) async throws -> String {
+        let base = region.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if let refresh = SecureStore.load("mesh_refresh") {
             var form = URLComponents(); form.queryItems = [URLQueryItem(name: "refresh_token", value: refresh)]
-            if let response = try? await request("https://school.mos.ru/v3/token/refresh", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Content-Type": "application/x-www-form-urlencoded"]), let token = try? saveResponse(response) { return token }
+            if let response = try? await request("\(base)/v3/token/refresh", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Content-Type": "application/x-www-form-urlencoded"]), let token = try? saveResponse(response) { return token }
         }
-        guard let refresh = SecureStore.load("mos_refresh"), let id = SecureStore.load("client_id"), let secret = SecureStore.load("client_secret") else { throw AuthError.missingToken }
+        guard region.usesMosRuOAuth, let refresh = SecureStore.load("mos_refresh"), let id = SecureStore.load("client_id"), let secret = SecureStore.load("client_secret") else { throw AuthError.missingToken }
         var form = URLComponents(); form.queryItems = [URLQueryItem(name: "grant_type", value: "refresh_token"), URLQueryItem(name: "refresh_token", value: refresh)]
         let basic = Data("\(id):\(secret)".utf8).base64EncodedString()
         let mos = try await request("https://login.mos.ru/sps/oauth/te", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Authorization": "Basic \(basic)", "Content-Type": "application/x-www-form-urlencoded"])
@@ -109,7 +167,7 @@ enum SecureStore {
         try Task.checkCancellation()
         if let next = mos["refresh_token"] as? String { try SecureStore.save(next, key: "mos_refresh") }
         let body = try JSONSerialization.data(withJSONObject: ["user_authentication_for_mobile_request": ["mos_access_token": access]])
-        return try saveResponse(await request("https://school.mos.ru/v3/auth/sudir/auth", body: body, headers: ["Content-Type": "application/json"]))
+        return try saveResponse(await request("\(base)/v3/auth/sudir/auth", body: body, headers: ["Content-Type": "application/json"]))
     }
     private func saveResponse(_ response: [String: Any]) throws -> String {
         try Task.checkCancellation()

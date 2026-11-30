@@ -10,7 +10,28 @@ struct Student: Decodable, Identifiable {
     let contingent_guid: String?
     let class_unit_id: Int64?
     let class_level_id: Int?
+    let school_id: Int64?
     var title: String { [first_name, last_name].compactMap { $0 }.joined(separator: " ") }
+
+    init(
+        id: Int64,
+        first_name: String?,
+        last_name: String?,
+        class_name: String?,
+        contingent_guid: String?,
+        class_unit_id: Int64?,
+        class_level_id: Int?,
+        school_id: Int64? = nil
+    ) {
+        self.id = id
+        self.first_name = first_name
+        self.last_name = last_name
+        self.class_name = class_name
+        self.contingent_guid = contingent_guid
+        self.class_unit_id = class_unit_id
+        self.class_level_id = class_level_id
+        self.school_id = school_id
+    }
 }
 struct ProfileResponse: Decodable { let profile: Student?; let children: [Student]? }
 struct ProfileCandidate: Decodable { let id: Int64; let type: String? }
@@ -179,6 +200,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 
 @MainActor final class Diary: ObservableObject {
     @Published var token: String? = SecureStore.load("mesh_token")
+    @Published var region: RegionConfig = RegionRegistry.current
     @Published var error: String?
     @Published var scheduleError: String?
     @Published var homeworkError: String?
@@ -269,9 +291,20 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
     }
 
+    func selectRegion(_ newRegion: RegionConfig) {
+        region = newRegion
+        RegionRegistry.current = newRegion
+    }
+
     func login() async {
         busy = true; error = nil; defer { busy = false }
-        do { token = try await auth.login(); profileID = SecureStore.load("profile_id") ?? "0"; try await loadProfile() }
+        do { token = try await auth.login(region: region); profileID = SecureStore.load("profile_id") ?? "0"; try await loadProfile() }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func loginWithManualToken(_ raw: String) async {
+        busy = true; error = nil; defer { busy = false }
+        do { token = try auth.saveManualToken(raw); profileID = SecureStore.load("profile_id") ?? "0"; try await loadProfile() }
         catch { self.error = error.localizedDescription }
     }
     func logout() {
@@ -305,28 +338,35 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
         let session = sessionGeneration
-        let absolutePath = path.hasPrefix("/") ? path : "/api/family/mobile/v1/" + path
-        var components = URLComponents(string: "https://school.mos.ru" + absolutePath)!
+        let activeRegion = region
+        let absolutePath = RegionRegistry.rewritePath(path, for: activeRegion)
+        let baseURL = activeRegion.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var components = URLComponents(string: baseURL + absolutePath)!
         components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components.url else { throw AuthError.invalidResponse }
         var req = URLRequest(url: url)
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        req.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        req.setValue(activeRegion.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("ru", forHTTPHeaderField: "Accept-Language")
-        if path.contains("/acl/") || path.hasPrefix("/api/ej/") {
+        if activeRegion.isCollege && !absolutePath.contains("/acl/") && !absolutePath.hasPrefix("/api/family/web/") {
+            req.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId")
+        }
+        if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") {
             req.setValue(token, forHTTPHeaderField: "Auth-Token")
             req.setValue("MOBILE", forHTTPHeaderField: "Partner-Source-Id")
         }
-        if path.hasPrefix("/api/family/web/") {
+        if absolutePath.hasPrefix("/api/family/web/") {
             req.setValue(token, forHTTPHeaderField: "Auth-Token")
             req.setValue("familyweb", forHTTPHeaderField: "x-mes-subsystem")
         }
-        if path.hasPrefix("/api/eventcalendar/") { req.setValue("student", forHTTPHeaderField: "x-mes-role") }
-        if path.hasPrefix("/api/portfolio/") { req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie") }
+        if absolutePath.hasPrefix("/api/eventcalendar/") || absolutePath.hasPrefix("/api/profeducation/eventcalendar/") {
+            req.setValue("student", forHTTPHeaderField: "x-mes-role")
+        }
+        if absolutePath.hasPrefix("/api/portfolio/") { req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie") }
         let rowDigits = profileID + (query["student_id"] ?? "")
         let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
         req.setValue(profileID == "0" && query["student_id"] == nil ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
@@ -345,13 +385,15 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         if (response as? HTTPURLResponse)?.statusCode == 401 {
             let task: Task<String, Error>
             if let existing = refreshTask { task = existing }
-            else { task = Task { try await auth.refresh() }; refreshTask = task }
+            else { task = Task { try await auth.refresh(region: activeRegion) }; refreshTask = task }
             do {
                 let newToken = try await task.value
                 guard session == sessionGeneration else { throw CancellationError() }
                 refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
-                if path.contains("/acl/") || path.hasPrefix("/api/ej/") || path.hasPrefix("/api/family/web/") { req.setValue(newToken, forHTTPHeaderField: "Auth-Token") }
+                if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") || absolutePath.hasPrefix("/api/family/web/") {
+                    req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
+                }
                 (data, response) = try await readSession.data(for: req)
             } catch { refreshTask = nil; throw error }
         }
@@ -361,6 +403,53 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let decoded = try JSONDecoder().decode(T.self, from: data)
         cache(data, for: url)
         return decoded
+    }
+
+    func requestData(
+        _ path: String,
+        method: String = "GET",
+        queryItems: [URLQueryItem] = [],
+        headers: [String: String] = [:],
+        body: Data? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
+        guard let token else { throw AuthError.missingToken }
+        let session = sessionGeneration
+        let activeRegion = region
+        let absolutePath = RegionRegistry.rewritePath(path, for: activeRegion)
+        let baseURL = activeRegion.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var components = URLComponents(string: baseURL + absolutePath)!
+        if !queryItems.isEmpty { components.queryItems = queryItems }
+        guard let url = components.url else { throw AuthError.invalidResponse }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.httpBody = body
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
+        req.setValue(activeRegion.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
+        req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if body != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+        if activeRegion.isCollege && !absolutePath.contains("/acl/") && !absolutePath.hasPrefix("/api/family/web/") {
+            req.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId")
+        }
+        let studentQuery = queryItems.first(where: { $0.name == "student_id" })?.value ?? ""
+        let rowDigits = profileID + studentQuery
+        let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
+        req.setValue(profileID == "0" && studentQuery.isEmpty ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+
+        var (data, response) = try await readSession.data(for: req)
+        if (response as? HTTPURLResponse)?.statusCode == 401 {
+            let newToken = try await refreshAccessToken()
+            guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
+            req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
+            (data, response) = try await readSession.data(for: req)
+        }
+        guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        return (data, http)
     }
 
     func fetchExternal(_ url: URL, authorized: Bool = false, globalRoleId: Int? = nil, noCache: Bool = false) async throws -> Data {
@@ -653,17 +742,84 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var diary: Diary
     @AppStorage("appearance") private var appearance = 0
+    @State private var showManualToken = false
+    @State private var manualToken = ""
+    @State private var customRegionURL = ""
+    @State private var showCustomRegion = false
     var body: some View {
         Group {
             if diary.token == nil {
-                VStack(spacing: 20) {
-                    Image(systemName: "book.closed.fill").font(.system(size: 55)).foregroundStyle(.indigo)
-                    Text("Дневник").font(.largeTitle.bold())
-                    Text("Войдите через mos.ru, чтобы открыть свой дневник МЭШ.").multilineTextAlignment(.center).foregroundStyle(.secondary)
-                    Button("Войти через mos.ru") { Task { await diary.login() } }.buttonStyle(.borderedProminent).controlSize(.large).disabled(diary.busy)
-                    if diary.busy { ProgressView() }
-                    if let error = diary.error { Text(error).foregroundStyle(.red).font(.footnote) }
-                }.padding(32)
+                ScrollView {
+                    VStack(spacing: 18) {
+                        Image(systemName: "book.closed.fill").font(.system(size: 52)).foregroundStyle(.indigo)
+                        Text("Дневник").font(.largeTitle.bold())
+                        Text("Выберите регион и войдите, чтобы открыть свой дневник МЭШ.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Picker("Регион", selection: Binding(
+                                get: { diary.region.id },
+                                set: { id in
+                                    if let chosen = RegionRegistry.presets.first(where: { $0.id == id }) {
+                                        diary.selectRegion(chosen)
+                                    }
+                                }
+                            )) {
+                                ForEach(RegionRegistry.presets) { item in
+                                    Text(item.name).tag(item.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button(showCustomRegion ? "Скрыть свой сервер" : "Указать свой сервер…") {
+                                showCustomRegion.toggle()
+                            }.font(.caption)
+
+                            if showCustomRegion {
+                                HStack {
+                                    TextField("https://school.example.ru", text: $customRegionURL)
+                                        .textFieldStyle(.roundedBorder)
+                                        .autocapitalization(.none)
+                                        .disableAutocorrection(true)
+                                    Button("Выбрать") {
+                                        if let custom = RegionRegistry.custom(url: customRegionURL) {
+                                            diary.selectRegion(custom)
+                                            showCustomRegion = false
+                                        }
+                                    }.buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding()
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+
+                        if diary.region.isGosuslugiProvider {
+                            Text("Для входа через Госуслуги «Моя школа» вставьте токен сессии.")
+                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        } else {
+                            Button("Войти через \(diary.region.shortName)") { Task { await diary.login() } }
+                                .buttonStyle(.borderedProminent).controlSize(.large).disabled(diary.busy)
+                        }
+
+                        if diary.region.isGosuslugiProvider || showManualToken {
+                            VStack(spacing: 10) {
+                                SecureField("Токен доступа МЭШ", text: $manualToken)
+                                    .textFieldStyle(.roundedBorder)
+                                Button("Войти по токену") {
+                                    Task { await diary.loginWithManualToken(manualToken) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(diary.busy || manualToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        } else {
+                            Button("Ввести токен вручную") { showManualToken = true }
+                                .font(.footnote)
+                        }
+
+                        if diary.busy { ProgressView() }
+                        if let error = diary.error { Text(error).foregroundStyle(.red).font(.footnote) }
+                    }.padding(28)
+                }
             } else {
                 TabView {
                     NavigationStack { WeeklyScheduleView() }.tabItem { Label("Расписание", systemImage: "calendar") }
@@ -731,28 +887,49 @@ struct ContentView: View {
                     }.tabItem { Label("Оценки", systemImage: "star") }
                     NavigationStack {
                         Form {
-                            NavigationLink("Посещаемость") { AttendanceView() }
-                            NavigationLink("Проходы в школу") { VisitsView() }
-                            NavigationLink("Питание") { MealsView() }
-                            NavigationLink("Портфолио") { PortfolioView() }
-                            NavigationLink("Экзамены и диагностики") { ResultsView() }
-                            NavigationLink("Подготовка к ОГЭ и ЕГЭ") { ExamPrepScreen() }
-                            NavigationLink("Рейтинг класса") { RankView() }
-                            NavigationLink("Звёзды и уровень") { GameProfileView() }
-                            Picker("Оформление", selection: $appearance) { Text("Как в системе").tag(0); Text("Светлое").tag(1); Text("Тёмное").tag(2) }
-                            if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; diary.selectedPeriodID = nil; diary.corePeriods = []; diary.vacations = []; diary.vacationsError = nil; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
-                            if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
-                            if let error = diary.error { Text(error).foregroundStyle(.red) }
-                            if diary.offline { Text("Нет сети: показаны сохранённые данные.").foregroundStyle(.secondary) }
-                            Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
-                            Button("Выйти", role: .destructive) { diary.logout() }
+                            Section("Учёба и экзамены") {
+                                if diary.region.isCollege {
+                                    NavigationLink("Зачётная книжка СПО") { GradebookView() }
+                                }
+                                NavigationLink("Экзамены и диагностики") { ResultsView() }
+                                NavigationLink("Подготовка к ОГЭ и ЕГЭ") { ExamPrepScreen() }
+                                NavigationLink("Гибкие навыки") { SoftSkillsView() }
+                                NavigationLink("Посещаемость") { AttendanceView() }
+                                NavigationLink("Проходы в школу") { VisitsView() }
+                            }
+                            Section("Профиль и сервисы") {
+                                NavigationLink(diary.region.isCollege ? "Студенческий билет СПО" : "Карточка ученика") { StudentCardView() }
+                                NavigationLink("Портфолио") { PortfolioView() }
+                                NavigationLink("Одноклассники") { ClassmatesView() }
+                                NavigationLink("Рейтинг класса") { RankView() }
+                                NavigationLink("Подарки и звёзды") { GiftsView() }
+                                NavigationLink("Звёзды и уровень") { GameProfileView() }
+                                NavigationLink("Питание") { MealsView() }
+                            }
+                            Section("Настройки и аккаунт") {
+                                NavigationLink("Настройки и уведомления") { SettingsView() }
+                                if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; diary.selectedPeriodID = nil; diary.corePeriods = []; diary.vacations = []; diary.vacationsError = nil; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
+                                if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
+                                LabeledContent("Регион", value: diary.region.shortName)
+                                if let error = diary.error { Text(error).foregroundStyle(.red) }
+                                if diary.offline { Text("Нет сети: показаны сохранённые данные.").foregroundStyle(.secondary) }
+                                Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
+                                Button("Выйти", role: .destructive) { diary.logout() }
+                            }
                         }.navigationTitle("Профиль")
                     }.tabItem { Label("Профиль", systemImage: "person") }
                 }.task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
             }
         }.tint(.indigo)
-        .onChange(of: scenePhase) { phase in if phase == .active { diary.followPhoneDay() } }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                diary.followPhoneDay()
+                if diary.token != nil && diary.student != nil {
+                    Task { _ = await diary.pollNotificationsAndChanges() }
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
     }
 }
