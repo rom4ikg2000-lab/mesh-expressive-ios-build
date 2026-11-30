@@ -5,30 +5,26 @@ struct LoadedRows<Value, Rows: View>: View {
     let fetch: () async throws -> Value
     @ViewBuilder let rows: (Value) -> Rows
     @State private var result: Result<Value, Error>?
-    @State private var request = UUID()
 
     var body: some View {
         Group {
             switch result {
             case nil:
-                ProgressView("Загрузка")
+                ProgressView("Загрузка").task { await load() }
             case .success(let value):
                 rows(value)
             case .failure(let error):
                 Text(error.localizedDescription).foregroundStyle(.red)
-                Button("Повторить") { Task { await load() } }
+                Button("Повторить") { result = nil }
             }
-        }.task { await load() }
+        }
     }
 
     @MainActor private func load() async {
-        let id = UUID()
-        request = id
-        result = nil
         let response: Result<Value, Error>
         do { response = .success(try await fetch()) }
         catch { response = .failure(error) }
-        if request == id && !Task.isCancelled { result = response }
+        if !Task.isCancelled { result = response }
     }
 }
 

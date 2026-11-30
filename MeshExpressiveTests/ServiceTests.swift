@@ -2,6 +2,19 @@ import XCTest
 @testable import MeshExpressive
 
 final class ServiceTests: XCTestCase {
+    func testScenarioUsesWeightsAndKeepsExistingMarksIntact() throws {
+        let marks = try JSONDecoder().decode([Mark].self, from: Data(#"[{"id":1,"value":"2","weight":2},{"id":2,"value":"5"},{"id":3,"value":"НВ"}]"#.utf8))
+        var scenario = GradeScenario()
+        XCTAssertEqual(scenario.average(for: marks), 3)
+        scenario.replacements[1] = 4
+        scenario.excluded.insert(2)
+        scenario.additions.append(SimulatedGrade(value: 2, weight: 2))
+        XCTAssertEqual(scenario.average(for: marks), 3)
+        scenario.weighted = false
+        scenario.excluded.remove(2)
+        XCTAssertEqual(try XCTUnwrap(scenario.average(for: marks)), 11.0 / 3.0, accuracy: 0.00001)
+        XCTAssertEqual(marks.first?.value, "2")
+    }
     func testMaterialSummaryHandlesBothShapesAndDeduplicatesRequests() throws {
         let json = #"[{"selected_mode":"execute","uuids":["a","a",null]},{"uuids":["b"]},{"amount":2},9]"#
         let summary = try JSONDecoder().decode(HomeworkMaterialSummary.self, from: Data(json.utf8))

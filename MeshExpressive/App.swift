@@ -734,6 +734,9 @@ struct SubjectDetail: View {
                 ForEach(relevantMarks) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date.map(readableDate) ?? "").foregroundStyle(.secondary) } }
             }
             Section("Калькулятор") {
+                if fetchedMarks != nil {
+                    NavigationLink("Смоделировать оценки") { GradeSimulationView(marks: relevantMarks) }
+                }
                 Stepper("Цель: \(target, specifier: "%.1f")", value: $target, in: 2.0...4.9, step: 0.1)
                 Text(projection).font(.subheadline).foregroundStyle(.secondary)
             }
