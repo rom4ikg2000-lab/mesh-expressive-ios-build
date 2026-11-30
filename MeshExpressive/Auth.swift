@@ -106,11 +106,13 @@ enum SecureStore {
         let basic = Data("\(id):\(secret)".utf8).base64EncodedString()
         let mos = try await request("https://login.mos.ru/sps/oauth/te", body: Data((form.percentEncodedQuery ?? "").utf8), headers: ["Authorization": "Basic \(basic)", "Content-Type": "application/x-www-form-urlencoded"])
         guard let access = mos["access_token"] as? String else { throw AuthError.missingToken }
+        try Task.checkCancellation()
         if let next = mos["refresh_token"] as? String { try SecureStore.save(next, key: "mos_refresh") }
         let body = try JSONSerialization.data(withJSONObject: ["user_authentication_for_mobile_request": ["mos_access_token": access]])
         return try saveResponse(await request("https://school.mos.ru/v3/auth/sudir/auth", body: body, headers: ["Content-Type": "application/json"]))
     }
     private func saveResponse(_ response: [String: Any]) throws -> String {
+        try Task.checkCancellation()
         let data = response["user_authentication_for_mobile_response"] as? [String: Any] ?? response
         guard let token = (data["mesh_access_token"] ?? data["token"] ?? data["access_token"]) as? String, !token.isEmpty else { throw AuthError.missingToken }
         try SecureStore.save(token, key: "mesh_token")
