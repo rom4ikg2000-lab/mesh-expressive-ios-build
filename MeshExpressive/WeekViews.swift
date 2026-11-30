@@ -108,11 +108,13 @@ private struct PlannerProblem: View {
 struct WeeklyScheduleView: View {
     @EnvironmentObject var diary: Diary
     @State private var mode = PlannerMode.day
+    @State private var showVacations = false
 
     var body: some View {
         List {
             WeekHeader(day: $diary.selectedDay, mode: $mode)
                 .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            VacationsBannerRow(showSheet: $showVacations)
             if diary.weekRequest == nil || diary.loadedSchedule != diary.weekRequest {
                 if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
                 else { ProgressView("Загрузка расписания") }
@@ -136,6 +138,8 @@ struct WeeklyScheduleView: View {
         }.listStyle(.insetGrouped)
         .navigationTitle("Расписание")
         .refreshable { await diary.refreshWeek() }
+        .task(id: diary.student?.id) { await diary.refreshVacations() }
+        .sheet(isPresented: $showVacations) { VacationsSheetView() }
     }
 }
 
