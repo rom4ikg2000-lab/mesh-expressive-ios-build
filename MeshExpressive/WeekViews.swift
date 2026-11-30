@@ -1,0 +1,222 @@
+import SwiftUI
+
+private enum PlannerMode { case day, week }
+
+private func dayCaption(_ date: Date, pattern: String) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "ru_RU")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.dateFormat = pattern
+    return formatter.string(from: date)
+}
+
+private struct WeekHeader: View {
+    @Binding var day: Date
+    @Binding var mode: PlannerMode
+    @State private var showCalendar = false
+    private var week: SchoolWeek { SchoolWeek(containing: day) }
+    private let weekdays = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"]
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                arrow("chevron.left", "Предыдущая неделя", -1)
+                Spacer(minLength: 4)
+                Button { showCalendar = true } label: {
+                    HStack(spacing: 5) {
+                        Text("\(dayCaption(week.days[0], pattern: "d MMM")) – \(dayCaption(week.days[6], pattern: "d MMM"))")
+                            .font(.headline.monospacedDigit()).minimumScaleFactor(0.8)
+                        Image(systemName: "calendar").font(.footnote)
+                    }
+                }.accessibilityLabel("Выбрать дату")
+                Spacer(minLength: 4)
+                arrow("chevron.right", "Следующая неделя", 1)
+            }
+            HStack(spacing: 3) {
+                ForEach(Array(week.days.enumerated()), id: \.offset) { index, date in
+                    let chosen = week.calendar.isDate(date, inSameDayAs: day)
+                    let today = week.calendar.isDateInToday(date)
+                    Button {
+                        day = date
+                        mode = .day
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(weekdays[index]).font(.caption)
+                            Text("\(week.calendar.component(.day, from: date))").font(.headline.monospacedDigit())
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 47)
+                        .foregroundStyle(chosen ? Color.white : index == 6 ? Color.red : Color.primary)
+                        .background(chosen ? Color.indigo : Color.clear, in: RoundedRectangle(cornerRadius: 13))
+                        .overlay { if today { RoundedRectangle(cornerRadius: 13).stroke(Color.indigo, lineWidth: 1.5) } }
+                    }.buttonStyle(.plain)
+                    .accessibilityLabel(dayCaption(date, pattern: "EEEE, d MMMM yyyy"))
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+            HStack(spacing: 16) {
+                Picker("Вид", selection: $mode) {
+                    Text("День").tag(PlannerMode.day)
+                    Text("Неделя").tag(PlannerMode.week)
+                }.pickerStyle(.segmented)
+                Button("Сегодня") { day = Date(); mode = .day }.buttonStyle(.borderless)
+            }
+        }
+        .padding(.vertical, 8)
+        .sheet(isPresented: $showCalendar) {
+            NavigationStack {
+                DatePicker("Выбрать дату", selection: $day, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .padding()
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+                    .onChange(of: day) { _ in showCalendar = false }
+                    .navigationTitle("Перейти к дате")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Готово") { showCalendar = false } }
+            }.presentationDetents([.medium, .large])
+        }
+    }
+
+    private func arrow(_ icon: String, _ label: String, _ offset: Int) -> some View {
+        Button { day = week.move(day, weeks: offset) } label: {
+            Image(systemName: icon).frame(width: 44, height: 44)
+                .background(Color.indigo.opacity(0.10), in: Circle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
+private struct PlannerProblem: View {
+    let message: String
+    let retry: () async -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(message).foregroundStyle(.secondary)
+            Button("Попробовать ещё раз") { Task { await retry() } }
+        }
+    }
+}
+
+struct WeeklyScheduleView: View {
+    @EnvironmentObject var diary: Diary
+    @State private var mode = PlannerMode.day
+
+    var body: some View {
+        List {
+            WeekHeader(day: $diary.selectedDay, mode: $mode)
+                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            if diary.weekRequest == nil || diary.loadedSchedule != diary.weekRequest {
+                if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
+                else { ProgressView("Загрузка расписания") }
+            } else if let error = diary.scheduleError {
+                PlannerProblem(message: "Расписание не загрузилось. \(error)", retry: diary.refreshWeek)
+            } else {
+                let dates = mode == .day ? [diary.selectedDay] : SchoolWeek(containing: diary.selectedDay).days
+                ForEach(dates, id: \.self) { date in
+                    let key = SchoolWeek.key(date)
+                    let lessons = diary.lessons.filter { $0.dayKey == key }
+                    Section {
+                        if lessons.isEmpty { Text("Занятий нет").foregroundStyle(.secondary) }
+                        ForEach(Array(lessons.enumerated()), id: \.offset) { index, lesson in
+                            NavigationLink { LessonView(lesson: lesson) } label: { ScheduleCard(lesson: lesson, number: index + 1) }
+                        }
+                    } header: {
+                        Text(dayCaption(date, pattern: "EEEE, d MMMM").capitalized).textCase(nil)
+                    }
+                }
+            }
+        }.listStyle(.insetGrouped)
+        .navigationTitle("Расписание")
+        .refreshable { await diary.refreshWeek() }
+    }
+}
+
+private struct ScheduleCard: View {
+    let lesson: Lesson
+    let number: Int
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 2).fill(lesson.cancelled ? Color.secondary : Color.indigo)
+                .frame(width: 4)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("\(number) урок").fontWeight(.semibold)
+                    Text([lesson.begin_time, lesson.end_time].compactMap { $0 }.joined(separator: " – "))
+                        .monospacedDigit()
+                }.font(.subheadline).foregroundStyle(.secondary)
+                Text(lesson.subject_name ?? "Занятие").font(.headline)
+                    .strikethrough(lesson.cancelled).fixedSize(horizontal: false, vertical: true)
+                if let teacher = lesson.teacherName, !teacher.isEmpty { Text(teacher).font(.subheadline) }
+                HStack(spacing: 12) {
+                    if let room = lesson.room_name, !room.isEmpty { Label(room, systemImage: "door.left.hand.closed") }
+                    if let count = lesson.homeworkCount, count > 0 { Label("ДЗ · \(count)", systemImage: "book") }
+                    if lesson.cancelled { Text("Отменено").foregroundStyle(.red) }
+                }.font(.caption).foregroundStyle(.secondary)
+            }.padding(.vertical, 5)
+        }
+    }
+}
+
+private enum HomeworkFilter: String, CaseIterable {
+    case all = "Все задания", active = "Невыполненные", digital = "С ЦДЗ"
+}
+
+struct HomeworkListView: View {
+    @EnvironmentObject var diary: Diary
+    @State private var mode = PlannerMode.week
+    @State private var filter = HomeworkFilter.all
+
+    var body: some View {
+        List {
+            WeekHeader(day: $diary.selectedDay, mode: $mode)
+                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            HStack {
+                Picker("Фильтр", selection: $filter) {
+                    ForEach(HomeworkFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden()
+                Spacer()
+                Button("На завтра") {
+                    diary.selectedDay = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+                    mode = .day
+                }.buttonStyle(.borderless)
+            }
+            if diary.weekRequest == nil || diary.loadedHomework != diary.weekRequest {
+                if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
+                else { ProgressView("Загрузка заданий") }
+            } else if let error = diary.homeworkListError {
+                PlannerProblem(message: "Задания не загрузились. \(error)", retry: diary.refreshWeek)
+            } else {
+                homeworkSections
+            }
+        }.navigationTitle("Задания").refreshable { await diary.refreshWeek() }
+    }
+
+    @ViewBuilder private var homeworkSections: some View {
+        let dates = mode == .day ? [diary.selectedDay] : SchoolWeek(containing: diary.selectedDay).days
+        let filtered = diary.homeworks.filter { item in
+            switch filter {
+            case .all: return true
+            case .active: return item.is_done != true
+            case .digital: return item.materials_amount?.hasDigital == true
+            }
+        }
+        let grouped = Dictionary(grouping: filtered, by: { $0.dueDay ?? "" })
+        let populated = dates.filter { !(grouped[SchoolWeek.key($0)] ?? []).isEmpty }
+        if populated.isEmpty && (mode == .day || grouped[""] == nil) {
+            Text(filter == .all ? "На выбранные даты заданий нет." : "Заданий по этому фильтру нет.")
+                .foregroundStyle(.secondary)
+        }
+        ForEach(populated, id: \.self) { date in
+            Section(dayCaption(date, pattern: "EEEE, d MMMM").capitalized) {
+                links(grouped[SchoolWeek.key(date)] ?? [])
+            }.textCase(nil)
+        }
+        if mode == .week, let undated = grouped[""] {
+            Section("Срок не указан") { links(undated) }
+        }
+    }
+
+    private func links(_ items: [Homework]) -> some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+            NavigationLink { HomeworkView(homework: item) } label: { HomeworkRow(homework: item) }
+        }
+    }
+}

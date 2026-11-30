@@ -20,6 +20,10 @@ struct Lesson: Decodable, Identifiable {
     let begin_time: String?
     let end_time: String?
     let room_name: String?
+    var dayKey: String?
+    var cancelled = false
+    var teacherName: String?
+    var homeworkCount: Int?
     var eventSource: String? = nil
     enum CodingKeys: String, CodingKey { case id, subject_name, begin_time, end_time, room_name }
     init(from decoder: Decoder) throws {
@@ -37,6 +41,11 @@ struct Lesson: Decodable, Identifiable {
         begin_time = event.start_at.map { String($0.dropFirst(11).prefix(5)) }
         end_time = event.finish_at.map { String($0.dropFirst(11).prefix(5)) }
         room_name = event.room_number ?? event.room_name
+        dayKey = event.start_at.map { String($0.prefix(10)) }
+        cancelled = event.cancelled == true
+        let teacher = event.teacher ?? event.author
+        teacherName = [teacher?.last_name, teacher?.first_name].compactMap { $0 }.joined(separator: " ")
+        homeworkCount = event.homework?.total_count
         eventSource = event.source ?? ""
     }
 }
@@ -174,8 +183,23 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     @Published var gameProfile: GameProfile?
     @Published var servicesErrors: [String: String] = [:]
     @Published var additionalError: String?
-    @Published var date = Date()
+    @Published var selectedDay = Date()
+    @Published var loadedSchedule: WeekRequest?
+    @Published var loadedHomework: WeekRequest?
+    private var weekGeneration = 0
+    private var lastPhoneDay = SchoolWeek.key(Date())
+    var weekRequest: WeekRequest? {
+        student.map { WeekRequest(student: $0.id, monday: SchoolWeek(containing: selectedDay).startKey) }
+    }
+
+    func followPhoneDay() {
+        let now = Date()
+        if SchoolWeek.key(selectedDay) == lastPhoneDay { selectedDay = now }
+        lastPhoneDay = SchoolWeek.key(now)
+    }
     private let auth = MeshAuth()
+    private let readSession: URLSession
+    init(readSession: URLSession = .shared) { self.readSession = readSession }
     private var refreshTask: Task<String, Error>?
     private var refreshGeneration = 0
     private var sessionGeneration = 0
@@ -188,6 +212,10 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         catch { self.error = error.localizedDescription }
     }
     func logout() {
+        weekGeneration += 1
+        loadedSchedule = nil
+        loadedHomework = nil
+        selectedDay = Date()
         sessionGeneration += 1
         refreshGeneration += 1
         refreshTask?.cancel(); refreshTask = nil
@@ -236,7 +264,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         req.setValue(profileID == "0" && query["student_id"] == nil ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
         var data: Data
         var response: URLResponse
-        do { (data, response) = try await URLSession.shared.data(for: req) }
+        do { (data, response) = try await readSession.data(for: req) }
         catch {
             if let network = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code), let stored = try? Data(contentsOf: cacheURL(url)) {
                 let decoded = try JSONDecoder().decode(T.self, from: stored)
@@ -256,7 +284,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
                 refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
                 if path.contains("/acl/") || path.hasPrefix("/api/ej/") { req.setValue(newToken, forHTTPHeaderField: "Auth-Token") }
-                (data, response) = try await URLSession.shared.data(for: req)
+                (data, response) = try await readSession.data(for: req)
             } catch { refreshTask = nil; throw error }
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
@@ -291,19 +319,10 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         refreshGeneration += 1
         let generation = refreshGeneration
         busy = true; error = nil; offline = false; defer { if refreshGeneration == generation { busy = false } }
-        let day = formatter.string(from: date), id = String(student.id)
+        let date = Date(), id = String(student.id)
         let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
         let end = formatter.string(from: Calendar.current.date(byAdding: .day, value: 30, to: date) ?? date)
         var errors: [String] = []
-        do {
-            guard let guid = student.contingent_guid, !guid.isEmpty else { throw AuthError.invalidResponse }
-            let events: CalendarEvents = try await get("/api/eventcalendar/v1/api/events", query: ["person_ids": guid, "begin_date": day, "end_date": day, "expand": "homework,materials,marks"])
-            guard generation == refreshGeneration else { return }
-            lessons = (events.response ?? []).sorted { ($0.start_at ?? "") < ($1.start_at ?? "") }.map(Lesson.init(event:))
-            scheduleError = nil
-        } catch { guard generation == refreshGeneration else { return }; lessons = []; scheduleError = error.localizedDescription; errors.append("Расписание: \(error.localizedDescription)") }
-        do { let result: Payload<Homework> = try await get("homeworks/short", query: ["student_id": id, "from": start, "to": end, "sort_column": "date", "sort_direction": "asc"]); guard generation == refreshGeneration else { return }; homeworks = result.payload ?? []; homeworkListError = nil }
-        catch { guard generation == refreshGeneration else { return }; homeworkListError = error.localizedDescription; errors.append("Задания: \(error.localizedDescription)") }
         do { let result: Payload<Mark> = try await get("marks", query: ["student_id": id, "from": start, "to": end]); guard generation == refreshGeneration else { return }; marks = result.payload ?? [] }
         catch { errors.append("Оценки: \(error.localizedDescription)") }
         do { let result: Payload<SubjectAverage> = try await get("subject_marks/short", query: ["student_id": id]); guard generation == refreshGeneration else { return }; subjects = result.payload ?? [] }
@@ -312,6 +331,52 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         catch { additionalError = error.localizedDescription }
         guard generation == refreshGeneration else { return }
         self.error = errors.isEmpty ? nil : errors.joined(separator: "\n")
+    }
+    func refreshWeek() async {
+        guard let student, let key = weekRequest else { return }
+        weekGeneration += 1
+        let generation = weekGeneration
+        let week = SchoolWeek(containing: selectedDay)
+        async let calendar: Void = loadScheduleWeek(student, week, key, generation)
+        async let assignments: Void = loadHomeworkWeek(student, week, key, generation)
+        _ = await (calendar, assignments)
+    }
+
+    private func loadScheduleWeek(_ student: Student, _ week: SchoolWeek, _ key: WeekRequest, _ generation: Int) async {
+        do {
+            guard let guid = student.contingent_guid, !guid.isEmpty else { throw AuthError.invalidResponse }
+            let result: CalendarEvents = try await get("/api/eventcalendar/v1/api/events", query: [
+                "person_ids": guid, "begin_date": week.startKey, "end_date": week.endKey,
+                "expand": "homework,materials,marks"
+            ])
+            guard generation == weekGeneration, weekRequest == key, !Task.isCancelled else { return }
+            guard let events = result.response else { throw AuthError.invalidResponse }
+            lessons = events.sorted { ($0.start_at ?? "") < ($1.start_at ?? "") }.map(Lesson.init(event:))
+            scheduleError = nil
+        } catch {
+            guard generation == weekGeneration, weekRequest == key, !Task.isCancelled else { return }
+            scheduleError = error.localizedDescription
+            lessons = []
+        }
+        loadedSchedule = key
+    }
+
+    private func loadHomeworkWeek(_ student: Student, _ week: SchoolWeek, _ key: WeekRequest, _ generation: Int) async {
+        do {
+            let result: Payload<Homework> = try await get("homeworks/short", query: [
+                "student_id": String(student.id), "from": week.startKey, "to": week.endKey,
+                "sort_column": "date", "sort_direction": "asc"
+            ])
+            guard generation == weekGeneration, weekRequest == key, !Task.isCancelled else { return }
+            guard let records = result.payload else { throw AuthError.invalidResponse }
+            homeworks = records
+            homeworkListError = nil
+        } catch {
+            guard generation == weekGeneration, weekRequest == key, !Task.isCancelled else { return }
+            homeworkListError = error.localizedDescription
+            homeworks = []
+        }
+        loadedHomework = key
     }
     func setHomeworkDone(_ homework: Homework) async {
         guard let id = homework.homework_entry_student_id, let token else { return }
@@ -326,7 +391,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             let (_, response) = try await URLSession.shared.data(for: req)
             guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
             guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
-            await refresh()
+            await refreshWeek()
         } catch { homeworkError = error.localizedDescription }
     }
     func loadLesson(_ lesson: Lesson) async throws -> LessonDetail {
@@ -340,7 +405,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     func loadMarks(for subject: SubjectAverage) async throws -> [Mark] {
         guard let student else { throw AuthError.invalidResponse }
-        let now = date
+        let now = Date()
         let fallbackStart = Calendar.current.date(byAdding: .year, value: -1, to: now) ?? now
         let from = subject.start.map { String($0.prefix(10)) } ?? formatter.string(from: fallbackStart)
         let to = subject.end.map { String($0.prefix(10)) } ?? formatter.string(from: now)
@@ -367,7 +432,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let (_, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
-        await refresh()
+        await refreshWeek()
     }
     func deleteHomeworkAttachment(_ homework: Homework, attachment: HomeworkAttachment) async throws {
         guard let homeworkID = homework.homework_entry_student_id, let fileID = attachment.file_id ?? attachment.id, let token else { throw AuthError.invalidResponse }
@@ -382,7 +447,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let (_, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
-        await refresh()
+        await refreshWeek()
     }
     var gameID: Int64? {
         [gameProfile?.id, Int64(profileID)].compactMap { $0 }.first { $0 > 0 }
@@ -439,6 +504,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard let student else { return }
         guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
         servicesErrors = [:]
+        let date = Date()
         let jsonObject = (try? JSONSerialization.data(withJSONObject: ["personId": guid])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         let jsonArray = (try? JSONSerialization.data(withJSONObject: [["personId": guid]])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
@@ -475,6 +541,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
 }
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var diary: Diary
     @AppStorage("appearance") private var appearance = 0
     var body: some View {
@@ -490,14 +557,7 @@ struct ContentView: View {
                 }.padding(32)
             } else {
                 TabView {
-                    NavigationStack {
-                        List {
-                            DiaryDatePicker(selection: $diary.date).onChange(of: diary.date) { _ in Task { await diary.refresh() } }
-                            if let message = diary.scheduleError { Text("Не удалось загрузить расписание: \(message)").foregroundStyle(.red) }
-                            else if diary.lessons.isEmpty && !diary.busy { Text("Нет занятий за выбранный день").foregroundStyle(.secondary) }
-                            ForEach(diary.lessons) { lesson in NavigationLink { LessonView(lesson: lesson) } label: { VStack(alignment: .leading, spacing: 5) { Text(lesson.subject_name ?? "Урок").font(.headline); Text([lesson.begin_time, lesson.end_time, lesson.room_name].compactMap { $0 }.joined(separator: "  ")).font(.subheadline).foregroundStyle(.secondary) } } }
-                        }.navigationTitle("Расписание").refreshable { await diary.refresh() }
-                    }.tabItem { Label("Расписание", systemImage: "calendar") }
+                    NavigationStack { WeeklyScheduleView() }.tabItem { Label("Расписание", systemImage: "calendar") }
                     NavigationStack { HomeworkListView() }.tabItem { Label("Задания", systemImage: "checklist") }
                     NavigationStack {
                         List {
@@ -523,31 +583,12 @@ struct ContentView: View {
                             Button("Выйти", role: .destructive) { diary.logout() }
                         }.navigationTitle("Профиль")
                     }.tabItem { Label("Профиль", systemImage: "person") }
-                }.task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
+                }.task(id: diary.weekRequest) { await diary.refreshWeek() }
+                .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
             }
         }.tint(.indigo)
-    }
-}
-struct HomeworkListView: View {
-    @EnvironmentObject var diary: Diary
-    @State private var filter = 0
-    private var filtered: [Homework] {
-        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
-        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()).map { formatter.string(from: $0) }
-        return diary.homeworks.filter { item in
-            if filter == 1 { return (item.lesson_date_time ?? item.date).map { String($0.prefix(10)) } == tomorrow }
-            if filter == 2 { return item.is_done != true }
-            if filter == 3 { return item.materials_amount?.hasDigital == true }
-            return true
-        }
-    }
-    var body: some View {
-        List {
-            Picker("Фильтр", selection: $filter) { Text("Все").tag(0); Text("На завтра").tag(1); Text("Активные").tag(2); Text("С ЦДЗ").tag(3) }.pickerStyle(.segmented)
-            if let message = diary.homeworkListError { Text("Не удалось загрузить задания: \(message)").foregroundStyle(.red) }
-            else if filtered.isEmpty && !diary.busy { Text("Заданий не найдено").foregroundStyle(.secondary) }
-            ForEach(filtered) { homework in NavigationLink { HomeworkView(homework: homework) } label: { HomeworkRow(homework: homework) } }
-        }.navigationTitle("Задания").refreshable { await diary.refresh() }
+        .onChange(of: scenePhase) { phase in if phase == .active { diary.followPhoneDay() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
     }
 }
 struct HomeworkRow: View {
@@ -559,7 +600,7 @@ struct HomeworkRow: View {
             if let count = homework.materials_amount?.count, count > 0 {
                 Label("Материалы: \(count)", systemImage: "paperclip").font(.caption)
             }
-            Text([homework.date.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+            Text([homework.dueDay.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -601,7 +642,7 @@ struct HomeworkView: View {
     private var current: Homework { diary.homeworks.first { $0.homework_entry_student_id == homework.homework_entry_student_id } ?? homework }
     var body: some View {
         List {
-            Section("Задание") { Text(current.description ?? "Описание отсутствует"); if let date = current.date { LabeledContent("Дата", value: readableDate(date)) } }
+            Section("Задание") { Text(current.description ?? "Описание отсутствует"); if let date = current.dueDay { LabeledContent("Срок", value: readableDate(date)) } }
             if let summary = current.materials_amount, summary.count > 0 {
                 Section("Материалы учителя") {
                     HomeworkMaterialsView(homework: current, summary: summary)
