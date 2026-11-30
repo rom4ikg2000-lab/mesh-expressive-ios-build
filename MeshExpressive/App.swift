@@ -114,6 +114,8 @@ struct ClassRank: Decodable, Identifiable {
 }
 struct ClassRankDetail: Decodable { let rankPlace: Int?; let averageMarkFive: Double?; let rankStatus: String? }
 struct GameProfile: Decodable { let id: Int64?; let gamificationId: String?; let firstName: String?; let lastName: String?; let balance: Int?; let spentPoints: Int?; let level: Int?; let points: Int?; let nextLevelXp: Int? }
+struct GameWorkResponse: Decodable { let content: [GameWork]? }
+struct GameWork: Decodable, Identifiable { let id: String; let name: String?; let description: String?; let points: Int?; let state: String?; let executionStatus: String?; let isPointsAvailable: Bool? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
 func readableDate(_ raw: String) -> String {
     let prefix = String(raw.prefix(10))
@@ -137,6 +139,7 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
     @Published var error: String?
     @Published var scheduleError: String?
     @Published var homeworkError: String?
+    @Published var homeworkListError: String?
     @Published var serviceLoading = false
     @Published var busy = false
     @Published var offline = false
@@ -154,6 +157,8 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
     @Published var mealOrders: [MealOrder] = []
     @Published var ranks: [ClassRank] = []
     @Published var gameProfile: GameProfile?
+    @Published var gameWorks: [GameWork] = []
+    @Published var gameWorkError: String?
     @Published var servicesErrors: [String: String] = [:]
     @Published var additionalError: String?
     @Published var date = Date()
@@ -276,8 +281,8 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
             lessons = (events.response ?? []).sorted { ($0.start_at ?? "") < ($1.start_at ?? "") }.map(Lesson.init(event:))
             scheduleError = nil
         } catch { guard generation == refreshGeneration else { return }; lessons = []; scheduleError = error.localizedDescription; errors.append("Расписание: \(error.localizedDescription)") }
-        do { let result: Payload<Homework> = try await get("homeworks/short", query: ["student_id": id, "from": start, "to": end, "sort_column": "date", "sort_direction": "asc"]); guard generation == refreshGeneration else { return }; homeworks = result.payload ?? [] }
-        catch { errors.append("Задания: \(error.localizedDescription)") }
+        do { let result: Payload<Homework> = try await get("homeworks/short", query: ["student_id": id, "from": start, "to": end, "sort_column": "date", "sort_direction": "asc"]); guard generation == refreshGeneration else { return }; homeworks = result.payload ?? []; homeworkListError = nil }
+        catch { guard generation == refreshGeneration else { return }; homeworkListError = error.localizedDescription; errors.append("Задания: \(error.localizedDescription)") }
         do { let result: Payload<Mark> = try await get("marks", query: ["student_id": id, "from": start, "to": end]); guard generation == refreshGeneration else { return }; marks = result.payload ?? [] }
         catch { errors.append("Оценки: \(error.localizedDescription)") }
         do { let result: Payload<SubjectAverage> = try await get("subject_marks/short", query: ["student_id": id]); guard generation == refreshGeneration else { return }; subjects = result.payload ?? [] }
@@ -362,6 +367,28 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
         await refresh()
     }
+    private func gameRequest<T: Decodable>(_ path: String, method: String, body: [String: Any]? = nil) async throws -> T {
+        guard let token else { throw AuthError.missingToken }
+        guard let url = URL(string: "https://school.mos.ru/api/gamification/v1/" + path) else { throw AuthError.invalidResponse }
+        var request = URLRequest(url: url); request.httpMethod = method
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
+        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+    func loadGameWorks() async {
+        guard let numericID = gameProfile?.id, numericID > 0 else { gameWorkError = "Не удалось получить профиль геймификации."; return }
+        let gamificationID = String(numericID)
+        do {
+            let result: GameWorkResponse = try await gameRequest("profiles/\(gamificationID)/works/search", method: "POST", body: ["pagination": ["pageNumber": 1, "pageSize": 20], "filters": ["states": ["ACCESSIBLE"], "workTypeIds": [0]]])
+            gameWorks = result.content ?? []; gameWorkError = nil
+        } catch { gameWorkError = error.localizedDescription }
+    }
     func refreshServices() async {
         serviceLoading = true; defer { serviceLoading = false }
         guard let student else { return }
@@ -403,6 +430,18 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
 }
 struct ContentView: View {
     @EnvironmentObject var diary: Diary
+    @State private var homeworkFilter = 0
+    private var filteredHomeworks: [Homework] {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()).map { formatter.string(from: $0) }
+        return diary.homeworks.filter { item in
+            switch homeworkFilter {
+            case 1: return item.date.map { String($0.prefix(10)) } == tomorrow
+            case 2: return item.is_done != true
+            default: return true
+            }
+        }
+    }
     var body: some View {
         Group {
             if diary.token == nil {
@@ -425,7 +464,12 @@ struct ContentView: View {
                         }.navigationTitle("Расписание").refreshable { await diary.refresh() }
                     }.tabItem { Label("Расписание", systemImage: "calendar") }
                     NavigationStack {
-                        List(diary.homeworks) { homework in NavigationLink { HomeworkView(homework: homework) } label: { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text).lineLimit(3) }; Text([homework.date.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }.navigationTitle("Задания").refreshable { await diary.refresh() }
+                        List {
+                            Picker("Фильтр", selection: $homeworkFilter) { Text("Все").tag(0); Text("На завтра").tag(1); Text("Не сделаны").tag(2) }.pickerStyle(.segmented)
+                            if let message = diary.homeworkListError { Text("Не удалось загрузить задания: \(message)").foregroundStyle(.red) }
+                            else if filteredHomeworks.isEmpty && !diary.busy { Text("Заданий не найдено").foregroundStyle(.secondary) }
+                            ForEach(filteredHomeworks) { homework in NavigationLink { HomeworkView(homework: homework) } label: { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text).lineLimit(3) }; Text([homework.date.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }
+                        }.navigationTitle("Задания").refreshable { await diary.refresh() }
                     }.tabItem { Label("Задания", systemImage: "checklist") }
                     NavigationStack {
                         List {
@@ -596,8 +640,25 @@ struct GameProfileView: View {
                 if let level = profile.level { LabeledContent("Уровень", value: String(level)) }
                 if let points = profile.points { LabeledContent("Опыт", value: String(points)) }
                 if let next = profile.nextLevelXp { LabeledContent("Следующий уровень", value: String(next)) }
+                NavigationLink("Задания за звёзды") { GameWorksView() }
             }
         }.navigationTitle("Звёзды").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+    }
+}
+struct GameWorksView: View {
+    @EnvironmentObject var diary: Diary
+    var body: some View {
+        List {
+            if let error = diary.gameWorkError { Text(error).foregroundStyle(.red) }
+            ForEach(diary.gameWorks) { work in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(work.name ?? "Задание").font(.headline)
+                    if let description = work.description { Text(description) }
+                    if let points = work.points { Text("Награда: \(points) звёзд").font(.caption).foregroundStyle(.secondary) }
+                    if let status = work.executionStatus { Text(status).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        }.navigationTitle("Задания за звёзды").task { await diary.loadGameWorks() }.refreshable { await diary.loadGameWorks() }
     }
 }
 struct SubjectDetail: View {
@@ -614,6 +675,7 @@ struct SubjectDetail: View {
             return weight > 0 ? (value, weight) : nil
         }
         guard !values.isEmpty else { return "Для расчёта нужны числовые оценки." }
+        if let expected = subject.count, expected != values.count { return "Нельзя точно рассчитать: загружены не все оценки текущего периода." }
         let weightedSum = values.reduce(0) { $0 + $1.0 * $1.1 }
         let totalWeight = values.reduce(0) { $0 + $1.1 }
         guard weightedSum / totalWeight < target else { return "Целевой средний балл уже достигнут." }
