@@ -178,6 +178,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     private let auth = MeshAuth()
     private var refreshTask: Task<String, Error>?
     private var refreshGeneration = 0
+    private var sessionGeneration = 0
     private var profileID = SecureStore.load("profile_id") ?? "0"
     private let formatter: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f }()
 
@@ -187,9 +188,12 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         catch { self.error = error.localizedDescription }
     }
     func logout() {
+        sessionGeneration += 1
+        refreshGeneration += 1
+        refreshTask?.cancel(); refreshTask = nil
         for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
         try? FileManager.default.removeItem(at: cacheDirectory)
-        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; ranks = []; gameProfile = nil; servicesErrors = [:]; error = nil; offline = false
+        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; ranks = []; gameProfile = nil; gameWorks = []; servicesErrors = [:]; error = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; offline = false; busy = false
     }
     private var cacheDirectory: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("diary-cache", isDirectory: true) }
     private func cacheURL(_ url: URL) -> URL {
@@ -208,6 +212,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
+        let session = sessionGeneration
         let absolutePath = path.hasPrefix("/") ? path : "/api/family/mobile/v1/" + path
         var components = URLComponents(string: "https://school.mos.ru" + absolutePath)!
         components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -235,6 +240,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         catch {
             if let network = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code), let stored = try? Data(contentsOf: cacheURL(url)) {
                 let decoded = try JSONDecoder().decode(T.self, from: stored)
+                guard session == sessionGeneration else { throw CancellationError() }
                 offline = true
                 return decoded
             }
@@ -246,6 +252,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             else { task = Task { try await auth.refresh() }; refreshTask = task }
             do {
                 let newToken = try await task.value
+                guard session == sessionGeneration else { throw CancellationError() }
                 refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
                 if path.contains("/acl/") || path.hasPrefix("/api/ej/") { req.setValue(newToken, forHTTPHeaderField: "Auth-Token") }
@@ -253,6 +260,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             } catch { refreshTask = nil; throw error }
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard session == sessionGeneration else { throw CancellationError() }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
         let decoded = try JSONDecoder().decode(T.self, from: data)
         cache(data, for: url)
@@ -435,11 +443,17 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 
 @main struct MeshExpressiveApp: App {
     @StateObject private var diary = Diary()
-    var body: some Scene { WindowGroup { ContentView().environmentObject(diary) } }
+    @AppStorage("appearance") private var appearance = 0
+    var body: some Scene {
+        WindowGroup {
+            ContentView().environmentObject(diary).preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+        }
+    }
 }
 struct ContentView: View {
     @EnvironmentObject var diary: Diary
     @State private var homeworkFilter = 0
+    @AppStorage("appearance") private var appearance = 0
     private var filteredHomeworks: [Homework] {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()).map { formatter.string(from: $0) }
@@ -494,6 +508,7 @@ struct ContentView: View {
                             NavigationLink("Портфолио") { PortfolioView() }
                             NavigationLink("Рейтинг класса") { RankView() }
                             NavigationLink("Звёзды и уровень") { GameProfileView() }
+                            Picker("Оформление", selection: $appearance) { Text("Как в системе").tag(0); Text("Светлое").tag(1); Text("Тёмное").tag(2) }
                             if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
                             if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
                             if let error = diary.error { Text(error).foregroundStyle(.red) }
