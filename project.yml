@@ -30,7 +30,7 @@ targets:
         CFBundleDevelopmentRegion: ru
         CFBundleLocalizations: [ru]
         CFBundleURLTypes:
-          - CFBundleURLSchemes: [dnevnik-mes, diary-po]
+          - CFBundleURLSchemes: [dnevnik-mes, diary-po, gosuslugi-school]
         BGTaskSchedulerPermittedIdentifiers:
           - ru.mesh.expressive.ios.refresh
         UILaunchScreen: {}

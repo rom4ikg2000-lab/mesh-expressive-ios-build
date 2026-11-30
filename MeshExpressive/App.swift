@@ -3,6 +3,7 @@ import CryptoKit
 import UniformTypeIdentifiers
 
 struct Student: Decodable, Identifiable {
+    var class_uid: String? = nil
     let id: Int64
     let first_name: String?
     let last_name: String?
@@ -199,6 +200,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 }
 
 @MainActor final class Diary: ObservableObject {
+    var notificationPollActive = false
     @Published var token: String? = SecureStore.load("mesh_token")
     @Published var region: RegionConfig = RegionRegistry.current
     @Published var error: String?
@@ -243,6 +245,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         lastPhoneDay = SchoolWeek.key(now)
     }
     private let auth = MeshAuth()
+    let gosuslugiAuth = GosuslugiAuth()
     let readSession: URLSession
     init(readSession: URLSession = .shared) { self.readSession = readSession }
     private var refreshTask: Task<String, Error>?
@@ -298,7 +301,15 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 
     func login() async {
         busy = true; error = nil; defer { busy = false }
-        do { token = try await auth.login(region: region); profileID = SecureStore.load("profile_id") ?? "0"; try await loadProfile() }
+        do {
+            if region.isGosuslugiProvider {
+                token = try await gosuslugiAuth.login()
+            } else {
+                token = try await auth.login(region: region)
+            }
+            profileID = SecureStore.load("profile_id") ?? "0"
+            try await loadProfile()
+        }
         catch { self.error = error.localizedDescription }
     }
 
@@ -315,7 +326,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         sessionGeneration += 1
         refreshGeneration += 1
         refreshTask?.cancel(); refreshTask = nil
-        for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
+        for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret", "epgu_access_token", "epgu_refresh_token", "epgu_session_id", "epgu_user_id", "epgu_client_secret", "epgu_time_marker"] { SecureStore.delete(key) }
         try? FileManager.default.removeItem(at: cacheDirectory)
         try? FileManager.default.removeItem(at: portfolioCacheDirectory)
         token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; corePeriods = []; selectedPeriodID = nil; vacations = []; vacationsLoading = false; vacationsError = nil; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; gameProfile = nil; servicesErrors = [:]; error = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; offline = false; busy = false
@@ -485,6 +496,14 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         return data
     }
     func loadProfile() async throws {
+        if region.isGosuslugiProvider {
+            let epguStudents = try await fetchGosuslugiStudents()
+            students = epguStudents
+            student = epguStudents.first
+            guard student != nil else { throw AuthError.invalidResponse }
+            await refresh()
+            return
+        }
         if profileID == "0", let candidates: [ProfileCandidate] = try? await get("/api/ej/acl/v1/mod-acl/users/profile_info"), let first = candidates.sorted(by: { ($0.type == "StudentProfile" ? 0 : 1) < ($1.type == "StudentProfile" ? 0 : 1) }).first(where: { $0.id > 0 }) { profileID = String(first.id); try SecureStore.save(profileID, key: "profile_id") }
         let result: ProfileResponse
         do { result = try await get("profile") }
@@ -510,6 +529,34 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let generation = refreshGeneration
         busy = true; error = nil; offline = false; defer { if refreshGeneration == generation { busy = false } }
         let date = Date(), id = String(student.id)
+        if region.isGosuslugiProvider {
+            let startDate = Calendar.current.date(byAdding: .day, value: -60, to: date) ?? date
+            let intervals = GosuslugiIntervalHelper.intervalIDs(from: startDate, to: date)
+            var requests = [
+                EpguDatamartRequest(obj_type: "student_classes", student_id: id, interval_id: nil, hash: nil),
+                EpguDatamartRequest(obj_type: "student_pmarks", student_id: id, interval_id: nil, hash: nil),
+                EpguDatamartRequest(obj_type: "student_ymarks", student_id: id, interval_id: nil, hash: nil),
+                EpguDatamartRequest(obj_type: "student_statsubject", student_id: id, interval_id: nil, hash: nil)
+            ]
+            for interval in intervals {
+                requests.append(EpguDatamartRequest(obj_type: "student_marks", student_id: id, interval_id: interval, hash: nil))
+                requests.append(EpguDatamartRequest(obj_type: "student_lessons", student_id: id, interval_id: interval, hash: nil))
+            }
+            do {
+                let responses = try await fetchGosuslugiDatamart(requests: requests)
+                guard generation == refreshGeneration else { return }
+                let mappedMarks = GosuslugiMapper.mapMarks(from: responses)
+                marks = mappedMarks
+                subjects = GosuslugiMapper.mapSubjects(from: responses, marks: mappedMarks)
+                attendance = GosuslugiMapper.mapAttendance(from: responses)
+                vacations = GosuslugiMapper.mapVacations(from: responses)
+                additionalError = nil
+            } catch {
+                guard generation == refreshGeneration else { return }
+                self.error = error.localizedDescription
+            }
+            return
+        }
         let bounds = VacationSchedule.academicYearBounds(for: date)
         let start = bounds.from
         let end = formatter.string(from: Calendar.current.date(byAdding: .day, value: 30, to: date) ?? date)
@@ -531,6 +578,30 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         weekGeneration += 1
         let generation = weekGeneration
         let week = SchoolWeek(containing: selectedDay)
+        if region.isGosuslugiProvider {
+            let intervals = GosuslugiIntervalHelper.intervalIDs(from: week.days[0], to: week.days[6])
+            let id = String(student.id)
+            var requests: [EpguDatamartRequest] = []
+            for interval in intervals {
+                requests.append(EpguDatamartRequest(obj_type: "student_lessons", student_id: id, interval_id: interval, hash: nil))
+                requests.append(EpguDatamartRequest(obj_type: "student_homeworks_materials", student_id: id, interval_id: interval, hash: nil))
+            }
+            do {
+                let responses = try await fetchGosuslugiDatamart(requests: requests)
+                guard generation == weekGeneration, weekRequest == key, !Task.isCancelled else { return }
+                lessons = GosuslugiMapper.mapLessons(from: responses)
+                homeworks = GosuslugiMapper.mapHomeworks(from: responses)
+                scheduleError = nil
+                homeworkListError = nil
+            } catch {
+                guard generation == weekGeneration, weekRequest == key, !Task.isCancelled else { return }
+                scheduleError = error.localizedDescription
+                homeworkListError = error.localizedDescription
+            }
+            loadedSchedule = key
+            loadedHomework = key
+            return
+        }
         async let calendar: Void = loadScheduleWeek(student, week, key, generation)
         async let assignments: Void = loadHomeworkWeek(student, week, key, generation)
         _ = await (calendar, assignments)
@@ -735,6 +806,12 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     var body: some Scene {
         WindowGroup {
             ContentView().environmentObject(diary).environment(\.locale, Locale(identifier: "ru_RU")).preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+        }.backgroundTask(.appRefresh(NotificationCenterHelper.refreshTaskID)) {
+            let enabled = NotificationPreferences.load().enabled
+            NotificationCenterHelper.scheduleBackgroundRefresh(enabled: enabled)
+            guard enabled, await diary.token != nil else { return }
+            if await diary.student == nil { try? await diary.loadProfile() }
+            await diary.pollNotificationsAndChanges()
         }
     }
 }
@@ -810,15 +887,10 @@ struct ContentView: View {
                         .padding()
                         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
 
-                        if diary.region.isGosuslugiProvider {
-                            Text("Для входа через Госуслуги «Моя школа» вставьте токен сессии.")
-                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        } else {
-                            Button("Войти через \(diary.region.shortName)") { Task { await diary.login() } }
-                                .buttonStyle(.borderedProminent).controlSize(.large).disabled(diary.busy)
-                        }
+                        Button("Войти через \(diary.region.shortName)") { Task { await diary.login() } }
+                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(diary.busy)
 
-                        if diary.region.isGosuslugiProvider || showManualToken {
+                        if showManualToken {
                             VStack(spacing: 10) {
                                 SecureField("Токен доступа МЭШ", text: $manualToken)
                                     .textFieldStyle(.roundedBorder)

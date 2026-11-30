@@ -31,16 +31,39 @@ struct NotificationPreferences: Codable, Equatable {
 }
 
 struct ServerNotificationItem: Decodable, Identifiable {
-    let id: Int64?
+    let id: String?
     let title: String?
     let text: String?
     let message: String?
     let datetime: String?
     let event_type: String?
+    private enum Keys: String, CodingKey {
+        case id, event_id, title, text, message, datetime, event_type, subject_name, new_mark_value, old_mark_value, new_mark_comment
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        func value(_ key: Keys) -> String? {
+            if let string = try? fields.decode(String.self, forKey: key) { return string }
+            return (try? fields.decode(Int64.self, forKey: key)).map(String.init)
+        }
+        id = value(.id) ?? value(.event_id)
+        event_type = value(.event_type)
+        datetime = value(.datetime)
+        title = value(.title) ?? value(.subject_name)
+        message = value(.message)
+        let mark = value(.new_mark_value) ?? ""
+        switch event_type {
+        case "create_mark": text = "Новая оценка: \(mark)"
+        case "update_mark": text = "Исправлена оценка: \([value(.old_mark_value), mark].compactMap { $0 }.joined(separator: " → "))"
+        case "create_mark_comment", "update_mark_comment": text = value(.new_mark_comment) ?? "Комментарий учителя"
+        default: text = value(.text)
+        }
+    }
 
     var effectiveID: String {
         if let id { return String(id) }
-        return "\(datetime ?? "")-\(title ?? text ?? message ?? "")"
+        return [event_type, datetime, title, text ?? message].compactMap { $0 }.joined(separator: "|")
     }
 
     var effectiveTitle: String {
@@ -51,6 +74,18 @@ struct ServerNotificationItem: Decodable, Identifiable {
     var effectiveBody: String {
         let b = (text ?? message)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return b
+    }
+}
+
+struct NotificationFeed: Decodable {
+    let items: [ServerNotificationItem]
+    private enum Keys: String, CodingKey { case items, payload }
+    init(from decoder: Decoder) throws {
+        if let container = try? decoder.container(keyedBy: Keys.self) {
+            items = try container.decode([ServerNotificationItem].self, forKey: container.contains(.payload) ? .payload : .items)
+        } else {
+            items = try decoder.singleValueContainer().decode([ServerNotificationItem].self)
+        }
     }
 }
 
@@ -124,6 +159,21 @@ enum NotificationCenterHelper {
         UserDefaults.standard.set(snapshot, forKey: markSnapshotKey)
     }
 
+    private static let lastBirthdayKey = "mesh_last_birthday_notify_date"
+    static func lastBirthdayNotificationDate() -> String? { UserDefaults.standard.string(forKey: lastBirthdayKey) }
+    static func saveLastBirthdayNotificationDate(_ date: String) { UserDefaults.standard.set(date, forKey: lastBirthdayKey) }
+
+    static func birthdayNames(from persons: [PersonSearchItemDTO], selfGamificationID: String?) -> [String] {
+        var seen = Set<String>()
+        return persons.compactMap { person in
+            guard person.isBirthdayToday == true else { return nil }
+            if let selfID = selfGamificationID, !selfID.isEmpty, person.gamificationId == selfID { return nil }
+            let name = person.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, seen.insert(name).inserted else { return nil }
+            return name
+        }
+    }
+
     static func requestPermission() async -> Bool {
         do {
             return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
@@ -159,38 +209,70 @@ enum NotificationCenterHelper {
 extension Diary {
     func pollNotificationsAndChanges() async -> Int {
         let prefs = NotificationPreferences.load()
-        guard prefs.enabled, let student else { return 0 }
+        guard prefs.enabled, let student, !notificationPollActive else { return 0 }
         guard !NotificationCenterHelper.isQuietHour(prefs: prefs) else { return 0 }
+        notificationPollActive = true
+        defer { notificationPollActive = false }
+        let session = currentSessionGeneration
+        func current() -> Bool { !Task.isCancelled && self.student?.id == student.id && currentSessionGeneration == session }
+        let scope = "mesh.notify.\(region.id).\(student.id)"
+        let defaults = UserDefaults.standard
         var delivered = 0
 
-        if let items: [ServerNotificationItem] = try? await get("notifications/search", query: ["student_id": String(student.id)]) {
-            var seen = NotificationCenterHelper.loadSeenIDs()
-            let fresh = NotificationCenterHelper.filterUnseen(items, seenIDs: seen)
+        if let feed: NotificationFeed = try? await get("notifications/search", query: ["student_id": String(student.id)]), current() {
+            let previous = defaults.stringArray(forKey: scope + ".feed")
+            let fresh = NotificationCenterHelper.filterUnseen(feed.items, seenIDs: Set(previous ?? []))
+            var seen = previous ?? []
             for item in fresh.prefix(5) {
+                if previous == nil { break }
+                guard current() else { return delivered }
+                if item.event_type?.contains("mark") == true && !prefs.marks { continue }
+                if item.event_type?.contains("homework") == true && !prefs.homeworks { continue }
                 await NotificationCenterHelper.deliverLocalNotification(
-                    id: "mesh-\(item.effectiveID)",
-                    title: item.effectiveTitle,
+                    id: "\(scope).\(item.effectiveID)",
+                    title: prefs.includeDetails ? item.effectiveTitle : "МЭШ",
                     body: prefs.includeDetails ? item.effectiveBody : "Откройте дневник для просмотра."
                 )
-                seen.insert(item.effectiveID)
                 delivered += 1
             }
-            NotificationCenterHelper.saveSeenIDs(seen)
+            let ids = feed.items.map(\.effectiveID)
+            let latest = Set(ids)
+            seen.removeAll { latest.contains($0) }
+            defaults.set(Array((seen + ids.reversed()).suffix(500)), forKey: scope + ".feed")
         }
 
-        let oldSnap = NotificationCenterHelper.loadSnapshot()
+        if prefs.birthdays, let uid = (student.class_uid?.isEmpty == false ? student.class_uid : student.class_unit_id.map(String.init)), !uid.isEmpty,
+           let classmates = try? await fetchClassmates(classUid: uid), current() {
+            let key = scope + ".birthdays"
+            let today = SchoolWeek.key(Date())
+            var seen = Set((defaults.stringArray(forKey: key) ?? []).filter { $0.hasPrefix(today + "/") })
+            for person in classmates where person.isBirthdayToday == true {
+                guard current() else { return delivered }
+                let id = today + "/" + (person.id.map(String.init) ?? person.gamificationId ?? person.fullName)
+                guard seen.insert(id).inserted else { continue }
+                await NotificationCenterHelper.deliverLocalNotification(id: scope + id, title: "День рождения", body: prefs.includeDetails ? person.fullName : "Сегодня день рождения у одноклассника")
+                delivered += 1
+            }
+            defaults.set(Array(seen), forKey: key)
+        }
+        guard current(), prefs.marks || prefs.finalMarks,
+              let response: Payload<SubjectAverage> = try? await get("subject_marks/short", query: ["student_id": String(student.id)]),
+              let grades = response.payload, current() else { return delivered }
+        let oldSnap = defaults.dictionary(forKey: scope + ".grades") as? [String:String] ?? [:]
         if !oldSnap.isEmpty && (prefs.marks || prefs.finalMarks) {
-            let changes = NotificationCenterHelper.detectMarkChanges(oldSnapshot: oldSnap, newSubjects: subjects)
+            let changes = NotificationCenterHelper.detectMarkChanges(oldSnapshot: oldSnap, newSubjects: grades).filter {
+                $0.change.hasPrefix("Итоговая") ? prefs.finalMarks : prefs.marks
+            }
             for (idx, ch) in changes.prefix(5).enumerated() {
                 await NotificationCenterHelper.deliverLocalNotification(
                     id: "mark-\(student.id)-\(idx)-\(ch.subject)",
-                    title: ch.subject,
+                    title: prefs.includeDetails ? ch.subject : "МЭШ",
                     body: prefs.includeDetails ? ch.change : "Обновление успеваемости"
                 )
                 delivered += 1
             }
         }
-        NotificationCenterHelper.saveSnapshot(NotificationCenterHelper.buildSnapshot(from: subjects))
+        defaults.set(NotificationCenterHelper.buildSnapshot(from: grades), forKey: scope + ".grades")
         return delivered
     }
 }
@@ -252,6 +334,7 @@ struct SettingsView: View {
                 if prefs.enabled {
                     Toggle("Новые оценки", isOn: $prefs.marks)
                     Toggle("Итоговые оценки", isOn: $prefs.finalMarks)
+                    Toggle("Дни рождения одноклассников", isOn: $prefs.birthdays)
                     Toggle("Подробности в тексте", isOn: $prefs.includeDetails)
                     Toggle("Тихие часы", isOn: $prefs.quietHoursEnabled)
                     if prefs.quietHoursEnabled {
