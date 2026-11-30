@@ -44,14 +44,20 @@ struct CalendarEvent: Decodable {
     let id: Int64?; let source: String?; let start_at: String?; let finish_at: String?
     let subject_name: String?; let title: String?; let room_number: String?; let room_name: String?
     let lesson_theme: String?; let cancelled: Bool?
+    let teacher: LessonTeacher?; let author: LessonTeacher?; let homework: CalendarHomework?; let marks: [LessonMark]?
 }
+struct CalendarHomework: Decodable { let descriptions: [String]?; let total_count: Int?; let execute_count: Int? }
 struct LessonTeacher: Decodable { let first_name: String?; let last_name: String?; let middle_name: String? }
 struct LessonDetail: Decodable {
     let subject_name: String?; let room_number: String?; let room_name: String?; let building_name: String?; let teacher: LessonTeacher?; let details: LessonInner?; let lesson_homeworks: [LessonHomework]?; let marks: [LessonMark]?
     init(event: CalendarEvent) {
         subject_name = event.subject_name ?? event.title; room_number = event.room_number; room_name = event.room_name
-        building_name = nil; teacher = nil; details = LessonInner(lesson_topic: event.lesson_theme, additional_materials: nil)
-        lesson_homeworks = nil; marks = nil
+        building_name = nil; teacher = event.teacher ?? event.author; details = LessonInner(lesson_topic: event.lesson_theme, additional_materials: nil)
+        if let homework = event.homework {
+            let isDone = homework.total_count.map { $0 > 0 && (homework.execute_count ?? 0) >= $0 }
+            lesson_homeworks = (homework.descriptions ?? []).map { LessonHomework(homework: $0, is_done: isDone, additional_materials: nil) }
+        } else { lesson_homeworks = nil }
+        marks = event.marks
     }
 }
 struct LessonInner: Decodable { let lesson_topic: String?; let additional_materials: [LessonMaterial]? }
@@ -389,7 +395,7 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
             gameWorks = result.content ?? []; gameWorkError = nil
         } catch { gameWorkError = error.localizedDescription }
     }
-    func refreshServices() async {
+    func refreshServices(section: String) async {
         serviceLoading = true; defer { serviceLoading = false }
         guard let student else { return }
         guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
@@ -398,7 +404,7 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
         let jsonArray = (try? JSONSerialization.data(withJSONObject: [["personId": guid]])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
         let end = formatter.string(from: date)
-        do {
+        if section == "visits" { do {
             var all: [VisitDay] = []
             for (from, to) in visitDateWindows(ending: date) {
                 let result: VisitResponse = try await get("/api/pass/entrances/v1/visit_durations", query: ["personId": guid, "from": formatter.string(from: from), "to": formatter.string(from: to)])
@@ -406,21 +412,21 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
             }
             visits = all.sorted { $0.date > $1.date }
         }
-        catch { servicesErrors["visits"] = error.localizedDescription }
-        do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/rewards/list", query: ["size": "50"]); rewards = result.data ?? [] }
+        catch { servicesErrors["visits"] = error.localizedDescription } }
+        if section == "portfolio" { do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/rewards/list", query: ["size": "50"]); rewards = result.data ?? [] }
         catch { servicesErrors["rewards"] = error.localizedDescription }
         do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/events/list", query: ["size": "50"]); events = result.data ?? [] }
-        catch { servicesErrors["events"] = error.localizedDescription }
-        do { let result: [MealBalance] = try await get("/api/food/meals/v3/clients/balance", query: ["clientIds": jsonArray]); mealBalance = result.first }
+        catch { servicesErrors["events"] = error.localizedDescription } }
+        if section == "meals" { do { let result: [MealBalance] = try await get("/api/food/meals/v3/clients/balance", query: ["clientIds": jsonArray]); mealBalance = result.first }
         catch { servicesErrors["meals"] = error.localizedDescription }
         do { let result: MealOrderResponse = try await get("/api/food/meals/v3/orders", query: ["clientId": jsonObject, "from": start, "to": end]); mealOrders = result.orders ?? [] }
-        catch { servicesErrors["orders"] = error.localizedDescription }
-        if let classId = student.class_unit_id, classId > 0 {
+        catch { servicesErrors["orders"] = error.localizedDescription } }
+        if section == "rank" { if let classId = student.class_unit_id, classId > 0 {
             do { ranks = try await get("/api/ej/rating/v1/rank/class", query: ["personId": guid, "classUnitId": String(classId), "date": end]) }
             catch { servicesErrors["rank"] = error.localizedDescription }
-        } else { servicesErrors["rank"] = "В профиле отсутствует идентификатор класса." }
-        do { gameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid]) }
-        catch { servicesErrors["game"] = error.localizedDescription }
+        } else { servicesErrors["rank"] = "В профиле отсутствует идентификатор класса." } }
+        if section == "game" { do { gameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid]) }
+        catch { servicesErrors["game"] = error.localizedDescription } }
     }
 }
 
@@ -583,7 +589,7 @@ struct VisitsView: View {
         List {
             if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["visits"] { Text(error).foregroundStyle(.red) }
             ForEach(diary.visits) { day in Section(day.date) { ForEach(Array((day.visits ?? []).enumerated()), id: \.offset) { _, visit in VStack(alignment: .leading) { if let entry = visit.in { Text("Вход: \(entry)") }; if let exit = visit.out { Text("Выход: \(exit)") }; if let duration = visit.duration { Text("Время в школе: \(duration)").foregroundStyle(.secondary) } } } } }
-        }.navigationTitle("Проходы").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+        }.navigationTitle("Проходы").task { await diary.refreshServices(section: "visits") }.refreshable { await diary.refreshServices(section: "visits") }
     }
 }
 struct MealsView: View {
@@ -597,7 +603,7 @@ struct MealsView: View {
                 if let error = diary.servicesErrors["orders"] { Text(error).foregroundStyle(.red) }
                 ForEach(diary.mealOrders) { order in VStack(alignment: .leading, spacing: 4) { Text(order.items?.first?.complex?.name ?? order.items?.first?.dish?.name ?? "Покупка"); if let amount = order.price ?? order.totalPrice { Text(String(format: "%.2f ₽", Double(amount) / 100)).foregroundStyle(.secondary) }; if let date = order.createdAt { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } } }
             }
-        }.navigationTitle("Питание").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+        }.navigationTitle("Питание").task { await diary.refreshServices(section: "meals") }.refreshable { await diary.refreshServices(section: "meals") }
     }
 }
 struct PortfolioView: View {
@@ -607,7 +613,7 @@ struct PortfolioView: View {
             if let error = diary.servicesErrors["identity"] { Text(error).foregroundStyle(.red) }
             Section("Достижения") { if let error = diary.servicesErrors["rewards"] { Text(error).foregroundStyle(.red) }; ForEach(diary.rewards) { item in portfolioRow(item) } }
             Section("Мероприятия") { if let error = diary.servicesErrors["events"] { Text(error).foregroundStyle(.red) }; ForEach(diary.events) { item in portfolioRow(item) } }
-        }.navigationTitle("Портфолио").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+        }.navigationTitle("Портфолио").task { await diary.refreshServices(section: "portfolio") }.refreshable { await diary.refreshServices(section: "portfolio") }
     }
     private func portfolioRow(_ item: PortfolioItem) -> some View {
         VStack(alignment: .leading, spacing: 4) { Text(item.name ?? "Без названия").font(.headline); if let text = item.description { Text(text) }; let context = [item.category?.value, item.levelReward?.value, item.rewardType?.value].compactMap { $0 }.filter { !$0.isEmpty }; if !context.isEmpty { Text(context.joined(separator: " · ")).font(.subheadline) }; if let date = item.date ?? item.startDate { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } }
@@ -626,7 +632,7 @@ struct RankView: View {
                     VStack(alignment: .leading) { Text(item.personId == diary.student?.contingent_guid ? "Вы" : "Ученик \(index + 1)"); if let average = item.rank?.averageMarkFive { Text(String(format: "Средний балл: %.2f", average)).font(.caption).foregroundStyle(.secondary) } }
                 }
             }
-        }.navigationTitle("Рейтинг класса").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+        }.navigationTitle("Рейтинг класса").task { await diary.refreshServices(section: "rank") }.refreshable { await diary.refreshServices(section: "rank") }
     }
 }
 struct GameProfileView: View {
@@ -642,7 +648,7 @@ struct GameProfileView: View {
                 if let next = profile.nextLevelXp { LabeledContent("Следующий уровень", value: String(next)) }
                 NavigationLink("Задания за звёзды") { GameWorksView() }
             }
-        }.navigationTitle("Звёзды").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
+        }.navigationTitle("Звёзды").task { await diary.refreshServices(section: "game") }.refreshable { await diary.refreshServices(section: "game") }
     }
 }
 struct GameWorksView: View {
