@@ -50,5 +50,11 @@ final class DecodingTests: XCTestCase {
             if index > 0 { XCTAssertEqual(calendar.dateComponents([.day], from: window.1, to: windows[index - 1].0).day, 1) }
         }
     }
+    func testMarksSelectSubjectIDAndNameFallback() throws {
+        let decoder = JSONDecoder()
+        let subject = try decoder.decode(SubjectAverage.self, from: Data(#"{"subject_id":5,"subject_name":"Алгебра"}"#.utf8))
+        let records = try decoder.decode([Mark].self, from: Data(#"[{"id":1,"subject_id":5,"value":"5"},{"id":2,"subject_id":9,"subject_name":"Алгебра","value":"2"},{"id":3,"subject_name":"алгебра","value":"4"}]"#.utf8))
+        XCTAssertEqual(marksForSubject(subject, from: records).map(\.id), [1, 3])
+    }
 }
 
