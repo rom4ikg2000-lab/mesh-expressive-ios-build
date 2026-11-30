@@ -452,19 +452,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 }
 struct ContentView: View {
     @EnvironmentObject var diary: Diary
-    @State private var homeworkFilter = 0
     @AppStorage("appearance") private var appearance = 0
-    private var filteredHomeworks: [Homework] {
-        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
-        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()).map { formatter.string(from: $0) }
-        return diary.homeworks.filter { item in
-            switch homeworkFilter {
-            case 1: return item.date.map { String($0.prefix(10)) } == tomorrow
-            case 2: return item.is_done != true
-            default: return true
-            }
-        }
-    }
     var body: some View {
         Group {
             if diary.token == nil {
@@ -486,14 +474,7 @@ struct ContentView: View {
                             ForEach(diary.lessons) { lesson in NavigationLink { LessonView(lesson: lesson) } label: { VStack(alignment: .leading, spacing: 5) { Text(lesson.subject_name ?? "Урок").font(.headline); Text([lesson.begin_time, lesson.end_time, lesson.room_name].compactMap { $0 }.joined(separator: "  ")).font(.subheadline).foregroundStyle(.secondary) } } }
                         }.navigationTitle("Расписание").refreshable { await diary.refresh() }
                     }.tabItem { Label("Расписание", systemImage: "calendar") }
-                    NavigationStack {
-                        List {
-                            Picker("Фильтр", selection: $homeworkFilter) { Text("Все").tag(0); Text("На завтра").tag(1); Text("Не сделаны").tag(2) }.pickerStyle(.segmented)
-                            if let message = diary.homeworkListError { Text("Не удалось загрузить задания: \(message)").foregroundStyle(.red) }
-                            else if filteredHomeworks.isEmpty && !diary.busy { Text("Заданий не найдено").foregroundStyle(.secondary) }
-                            ForEach(filteredHomeworks) { homework in NavigationLink { HomeworkView(homework: homework) } label: { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text).lineLimit(3) }; Text([homework.date.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }
-                        }.navigationTitle("Задания").refreshable { await diary.refresh() }
-                    }.tabItem { Label("Задания", systemImage: "checklist") }
+                    NavigationStack { HomeworkListView() }.tabItem { Label("Задания", systemImage: "checklist") }
                     NavigationStack {
                         List {
                             if !diary.subjects.isEmpty { Section("Предметы") { ForEach(diary.subjects) { subject in NavigationLink { SubjectDetail(subject: subject) } label: { HStack { Text(subject.subject_name ?? "Предмет"); Spacer(); Text(subject.average ?? "—").foregroundStyle(.secondary) } } } } }
@@ -520,6 +501,37 @@ struct ContentView: View {
                 }.task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
             }
         }.tint(.indigo)
+    }
+}
+struct HomeworkListView: View {
+    @EnvironmentObject var diary: Diary
+    @State private var filter = 0
+    private var filtered: [Homework] {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()).map { formatter.string(from: $0) }
+        return diary.homeworks.filter { item in
+            if filter == 1 { return item.date.map { String($0.prefix(10)) } == tomorrow }
+            if filter == 2 { return item.is_done != true }
+            return true
+        }
+    }
+    var body: some View {
+        List {
+            Picker("Фильтр", selection: $filter) { Text("Все").tag(0); Text("На завтра").tag(1); Text("Не сделаны").tag(2) }.pickerStyle(.segmented)
+            if let message = diary.homeworkListError { Text("Не удалось загрузить задания: \(message)").foregroundStyle(.red) }
+            else if filtered.isEmpty && !diary.busy { Text("Заданий не найдено").foregroundStyle(.secondary) }
+            ForEach(filtered) { homework in NavigationLink { HomeworkView(homework: homework) } label: { HomeworkRow(homework: homework) } }
+        }.navigationTitle("Задания").refreshable { await diary.refresh() }
+    }
+}
+struct HomeworkRow: View {
+    let homework: Homework
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(homework.subject_name ?? "Задание").font(.headline)
+            if let description = homework.description { Text(description).lineLimit(3) }
+            Text([homework.date.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 struct LessonView: View {
