@@ -33,8 +33,18 @@ final class FeatureSuiteTests: XCTestCase {
         [
           {"date": "2026-12-25", "type": "workday", "title": "Учебный день"},
           {"date": "2026-12-28", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2026-12-29", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2026-12-30", "type": "vacation", "title": "Зимние каникулы"},
           {"date": "2026-12-31", "type": "vacation", "title": "Зимние каникулы"},
           {"date": "2027-01-01", "type": "holiday", "title": "Новогодние каникулы"},
+          {"date": "2027-01-02", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2027-01-03", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2027-01-04", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2027-01-05", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2027-01-06", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2027-01-07", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2027-01-08", "type": "vacation", "title": "Зимние каникулы"},
+          {"date": "2027-01-09", "type": "vacation", "title": "Зимние каникулы"},
           {"date": "2027-01-10", "type": "vacation", "title": "Зимние каникулы"},
           {"date": "2027-01-11", "type": "workday", "title": "Учебный день"}
         ]
@@ -45,7 +55,7 @@ final class FeatureSuiteTests: XCTestCase {
         let winter = try XCTUnwrap(vacations.first)
         XCTAssertEqual(winter.startDate, "2026-12-28")
         XCTAssertEqual(winter.endDate, "2027-01-10")
-        XCTAssertEqual(winter.daysTotal, 4)
+        XCTAssertEqual(winter.daysTotal, 14)
 
         let iso = ISO8601DateFormatter()
         let zone = TimeZone(secondsFromGMT: 10800)!
