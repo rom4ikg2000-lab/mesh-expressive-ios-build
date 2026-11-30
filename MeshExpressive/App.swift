@@ -19,6 +19,7 @@ struct Lesson: Decodable, Identifiable {
     let begin_time: String?
     let end_time: String?
     let room_name: String?
+    var eventSource: String? = nil
     enum CodingKeys: String, CodingKey { case id, subject_name, begin_time, end_time, room_name }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -29,9 +30,30 @@ struct Lesson: Decodable, Identifiable {
         end_time = try c.decodeIfPresent(String.self, forKey: .end_time)
         room_name = try c.decodeIfPresent(String.self, forKey: .room_name)
     }
+    init(event: CalendarEvent) {
+        id = event.id.map(String.init) ?? UUID().uuidString
+        subject_name = event.subject_name ?? event.title
+        begin_time = event.start_at.map { String($0.dropFirst(11).prefix(5)) }
+        end_time = event.finish_at.map { String($0.dropFirst(11).prefix(5)) }
+        room_name = event.room_number ?? event.room_name
+        eventSource = event.source ?? ""
+    }
+}
+struct CalendarEvents: Decodable { let response: [CalendarEvent]? }
+struct CalendarEvent: Decodable {
+    let id: Int64?; let source: String?; let start_at: String?; let finish_at: String?
+    let subject_name: String?; let title: String?; let room_number: String?; let room_name: String?
+    let lesson_theme: String?; let cancelled: Bool?
 }
 struct LessonTeacher: Decodable { let first_name: String?; let last_name: String?; let middle_name: String? }
-struct LessonDetail: Decodable { let subject_name: String?; let room_number: String?; let room_name: String?; let building_name: String?; let teacher: LessonTeacher?; let details: LessonInner?; let lesson_homeworks: [LessonHomework]?; let marks: [LessonMark]? }
+struct LessonDetail: Decodable {
+    let subject_name: String?; let room_number: String?; let room_name: String?; let building_name: String?; let teacher: LessonTeacher?; let details: LessonInner?; let lesson_homeworks: [LessonHomework]?; let marks: [LessonMark]?
+    init(event: CalendarEvent) {
+        subject_name = event.subject_name ?? event.title; room_number = event.room_number; room_name = event.room_name
+        building_name = nil; teacher = nil; details = LessonInner(lesson_topic: event.lesson_theme, additional_materials: nil)
+        lesson_homeworks = nil; marks = nil
+    }
+}
 struct LessonInner: Decodable { let lesson_topic: String?; let additional_materials: [LessonMaterial]? }
 struct LessonHomework: Decodable { let homework: String?; let is_done: Bool?; let additional_materials: [LessonMaterial]? }
 struct LessonMark: Decodable { let value: String?; let weight: Double?; let comment: String?; let control_form_name: String? }
@@ -54,6 +76,7 @@ struct Mark: Decodable, Identifiable {
     let date: String?
     let control_form_name: String?
     let weight: Double?
+    let subject_id: Int64?
 }
 struct SubjectAverage: Decodable, Identifiable {
     let subject_id: Int64?
@@ -61,6 +84,8 @@ struct SubjectAverage: Decodable, Identifiable {
     let average: String?
     let count: Int?
     let marks: [Mark]?
+    let start: String?
+    let end: String?
     var id: String { "\(subject_id ?? 0)-\(subject_name ?? "")" }
 }
 struct AttendanceDay: Decodable, Identifiable {
@@ -74,7 +99,8 @@ struct VisitResponse: Decodable { let payload: [VisitDay]? }
 struct VisitDay: Decodable, Identifiable { let date: String; let visits: [Visit]?; var id: String { date } }
 struct Visit: Decodable { let `in`: String?; let out: String?; let duration: String? }
 struct PortfolioResponse: Decodable { let data: [PortfolioItem]? }
-struct PortfolioItem: Decodable, Identifiable { let id: Int64; let name: String?; let description: String?; let date: String?; let startDate: String? }
+struct PortfolioLabel: Decodable { let value: String? }
+struct PortfolioItem: Decodable, Identifiable { let id: Int64; let name: String?; let description: String?; let date: String?; let startDate: String?; let category: PortfolioLabel?; let levelReward: PortfolioLabel?; let rewardType: PortfolioLabel? }
 struct MealBalance: Decodable { let balance: Int?; let expenseConstraints: MealLimit? }
 struct MealLimit: Decodable { let expenseDayLimit: Double?; let balanceThreshold: Double? }
 struct MealOrderResponse: Decodable { let orders: [MealOrder]? }
@@ -89,10 +115,29 @@ struct ClassRank: Decodable, Identifiable {
 struct ClassRankDetail: Decodable { let rankPlace: Int?; let averageMarkFive: Double?; let rankStatus: String? }
 struct GameProfile: Decodable { let id: Int64?; let gamificationId: String?; let firstName: String?; let lastName: String?; let balance: Int?; let spentPoints: Int?; let level: Int?; let points: Int?; let nextLevelXp: Int? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
+func readableDate(_ raw: String) -> String {
+    let prefix = String(raw.prefix(10))
+    let input = DateFormatter(); input.locale = Locale(identifier: "en_US_POSIX"); input.dateFormat = "yyyy-MM-dd"
+    guard let day = input.date(from: prefix) else { return raw }
+    let output = DateFormatter(); output.locale = Locale(identifier: "ru_RU"); output.dateStyle = .medium
+    let date = output.string(from: day)
+    if raw.count >= 16 { return date + ", " + String(raw.dropFirst(11).prefix(5)) }
+    return date
+}
+func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date, Date)] {
+    (0..<4).map { chunk in
+        let to = calendar.date(byAdding: .day, value: -7 * chunk, to: end) ?? end
+        let from = calendar.date(byAdding: .day, value: -6, to: to) ?? to
+        return (from, to)
+    }
+}
 
 @MainActor final class Diary: ObservableObject {
     @Published var token: String? = SecureStore.load("mesh_token")
     @Published var error: String?
+    @Published var scheduleError: String?
+    @Published var homeworkError: String?
+    @Published var serviceLoading = false
     @Published var busy = false
     @Published var offline = false
     @Published var students: [Student] = []
@@ -114,6 +159,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     @Published var date = Date()
     private let auth = MeshAuth()
     private var refreshTask: Task<String, Error>?
+    private var refreshGeneration = 0
     private var profileID = SecureStore.load("profile_id") ?? "0"
     private let formatter: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f }()
 
@@ -160,6 +206,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
             req.setValue(token, forHTTPHeaderField: "Auth-Token")
             req.setValue("MOBILE", forHTTPHeaderField: "Partner-Source-Id")
         }
+        if path.hasPrefix("/api/eventcalendar/") { req.setValue("student", forHTTPHeaderField: "x-mes-role") }
         if path.hasPrefix("/api/portfolio/") { req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie") }
         let rowDigits = profileID + (query["student_id"] ?? "")
         let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
@@ -215,25 +262,34 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
     }
     func refresh() async {
         guard let student else { return }
-        busy = true; error = nil; offline = false; defer { busy = false }
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        busy = true; error = nil; offline = false; defer { if refreshGeneration == generation { busy = false } }
         let day = formatter.string(from: date), id = String(student.id)
         let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
         let end = formatter.string(from: Calendar.current.date(byAdding: .day, value: 30, to: date) ?? date)
         var errors: [String] = []
-        do { lessons = try await get("lesson_schedule_items", query: ["student_id": id, "person_id": id, "date": day]) }
-        catch { errors.append("Расписание: \(error.localizedDescription)") }
-        do { let result: Payload<Homework> = try await get("homeworks/short", query: ["student_id": id, "from": start, "to": end, "sort_column": "date", "sort_direction": "asc"]); homeworks = result.payload ?? [] }
+        do {
+            guard let guid = student.contingent_guid, !guid.isEmpty else { throw AuthError.invalidResponse }
+            let events: CalendarEvents = try await get("/api/eventcalendar/v1/api/events", query: ["person_ids": guid, "begin_date": day, "end_date": day, "expand": "homework,materials,marks"])
+            guard generation == refreshGeneration else { return }
+            lessons = (events.response ?? []).sorted { ($0.start_at ?? "") < ($1.start_at ?? "") }.map(Lesson.init(event:))
+            scheduleError = nil
+        } catch { guard generation == refreshGeneration else { return }; lessons = []; scheduleError = error.localizedDescription; errors.append("Расписание: \(error.localizedDescription)") }
+        do { let result: Payload<Homework> = try await get("homeworks/short", query: ["student_id": id, "from": start, "to": end, "sort_column": "date", "sort_direction": "asc"]); guard generation == refreshGeneration else { return }; homeworks = result.payload ?? [] }
         catch { errors.append("Задания: \(error.localizedDescription)") }
-        do { let result: Payload<Mark> = try await get("marks", query: ["student_id": id, "from": start, "to": end]); marks = result.payload ?? [] }
+        do { let result: Payload<Mark> = try await get("marks", query: ["student_id": id, "from": start, "to": end]); guard generation == refreshGeneration else { return }; marks = result.payload ?? [] }
         catch { errors.append("Оценки: \(error.localizedDescription)") }
-        do { let result: Payload<SubjectAverage> = try await get("subject_marks/short", query: ["student_id": id]); subjects = result.payload ?? [] }
+        do { let result: Payload<SubjectAverage> = try await get("subject_marks/short", query: ["student_id": id]); guard generation == refreshGeneration else { return }; subjects = result.payload ?? [] }
         catch { errors.append("Средние оценки: \(error.localizedDescription)") }
-        do { let result: AttendanceResponse = try await get("attendance", query: ["student_id": id, "from": start, "to": end]); attendance = result.attendance ?? []; additionalError = nil }
+        do { let result: AttendanceResponse = try await get("attendance", query: ["student_id": id, "from": start, "to": end]); guard generation == refreshGeneration else { return }; attendance = result.attendance ?? []; additionalError = nil }
         catch { additionalError = error.localizedDescription }
+        guard generation == refreshGeneration else { return }
         self.error = errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
     func setHomeworkDone(_ homework: Homework) async {
         guard let id = homework.homework_entry_student_id, let token else { return }
+        homeworkError = nil
         var req = URLRequest(url: URL(string: "https://school.mos.ru/api/family/mobile/v1/homeworks/\(id)/done")!)
         req.httpMethod = homework.is_done == true ? "DELETE" : "POST"
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -245,12 +301,29 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
             guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
             guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
             await refresh()
-        } catch { self.error = error.localizedDescription }
+        } catch { homeworkError = error.localizedDescription }
     }
     func loadLesson(_ lesson: Lesson) async throws -> LessonDetail {
         guard let student else { throw AuthError.invalidResponse }
         guard Int64(lesson.id) != nil else { throw AuthError.invalidResponse }
-        return try await get("lesson_schedule_items/\(lesson.id)", query: ["student_id": String(student.id), "person_id": String(student.id), "type": "PLAN"])
+        if let source = lesson.eventSource {
+            let event: CalendarEvent = try await get("/api/eventcalendar/v1/api/events/\(lesson.id)", query: source.isEmpty ? [:] : ["source": source])
+            return LessonDetail(event: event)
+        }
+        return try await get("lesson_schedule_items/\(lesson.id)", query: ["student_id": String(student.id), "person_id": student.contingent_guid ?? String(student.id), "type": "PLAN"])
+    }
+    func loadMarks(for subject: SubjectAverage) async throws -> [Mark] {
+        guard let student else { throw AuthError.invalidResponse }
+        let now = date
+        let fallbackStart = Calendar.current.date(byAdding: .year, value: -1, to: now) ?? now
+        let from = subject.start.map { String($0.prefix(10)) } ?? formatter.string(from: fallbackStart)
+        let to = subject.end.map { String($0.prefix(10)) } ?? formatter.string(from: now)
+        let result: Payload<Mark> = try await get("marks", query: ["student_id": String(student.id), "from": from, "to": to])
+        return (result.payload ?? []).filter { mark in
+            if let target = subject.subject_id, let actual = mark.subject_id { return target == actual }
+            guard let expected = subject.subject_name, let actual = mark.subject_name else { return false }
+            return expected.localizedCaseInsensitiveCompare(actual) == .orderedSame
+        }
     }
     func uploadHomework(_ homework: Homework, file: URL) async throws {
         guard let id = homework.homework_entry_student_id, let token else { throw AuthError.invalidResponse }
@@ -290,6 +363,7 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         await refresh()
     }
     func refreshServices() async {
+        serviceLoading = true; defer { serviceLoading = false }
         guard let student else { return }
         guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
         servicesErrors = [:]
@@ -297,7 +371,14 @@ struct Payload<T: Decodable>: Decodable { let payload: [T]? }
         let jsonArray = (try? JSONSerialization.data(withJSONObject: [["personId": guid]])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         let start = formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date)
         let end = formatter.string(from: date)
-        do { let result: VisitResponse = try await get("/api/pass/entrances/v1/visit_durations", query: ["personId": guid, "from": start, "to": end]); visits = result.payload ?? [] }
+        do {
+            var all: [VisitDay] = []
+            for (from, to) in visitDateWindows(ending: date) {
+                let result: VisitResponse = try await get("/api/pass/entrances/v1/visit_durations", query: ["personId": guid, "from": formatter.string(from: from), "to": formatter.string(from: to)])
+                all.append(contentsOf: result.payload ?? [])
+            }
+            visits = all.sorted { $0.date > $1.date }
+        }
         catch { servicesErrors["visits"] = error.localizedDescription }
         do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/rewards/list", query: ["size": "50"]); rewards = result.data ?? [] }
         catch { servicesErrors["rewards"] = error.localizedDescription }
@@ -337,13 +418,14 @@ struct ContentView: View {
                 TabView {
                     NavigationStack {
                         List {
-                            DatePicker("Дата", selection: $diary.date, displayedComponents: .date).onChange(of: diary.date) { _ in Task { await diary.refresh() } }
-                            if diary.lessons.isEmpty && !diary.busy { Text("Нет занятий за выбранный день").foregroundStyle(.secondary) }
+                            DatePicker("Дата", selection: $diary.date, displayedComponents: .date).environment(\.locale, Locale(identifier: "ru_RU")).onChange(of: diary.date) { _ in Task { await diary.refresh() } }
+                            if let message = diary.scheduleError { Text("Не удалось загрузить расписание: \(message)").foregroundStyle(.red) }
+                            else if diary.lessons.isEmpty && !diary.busy { Text("Нет занятий за выбранный день").foregroundStyle(.secondary) }
                             ForEach(diary.lessons) { lesson in NavigationLink { LessonView(lesson: lesson) } label: { VStack(alignment: .leading, spacing: 5) { Text(lesson.subject_name ?? "Урок").font(.headline); Text([lesson.begin_time, lesson.end_time, lesson.room_name].compactMap { $0 }.joined(separator: "  ")).font(.subheadline).foregroundStyle(.secondary) } } }
                         }.navigationTitle("Расписание").refreshable { await diary.refresh() }
                     }.tabItem { Label("Расписание", systemImage: "calendar") }
                     NavigationStack {
-                        List(diary.homeworks) { homework in NavigationLink { HomeworkView(homework: homework) } label: { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text).lineLimit(3) }; Text([homework.date, homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }.navigationTitle("Задания").refreshable { await diary.refresh() }
+                        List(diary.homeworks) { homework in NavigationLink { HomeworkView(homework: homework) } label: { VStack(alignment: .leading, spacing: 5) { Text(homework.subject_name ?? "Задание").font(.headline); if let text = homework.description { Text(text).lineLimit(3) }; Text([homework.date.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } }.navigationTitle("Задания").refreshable { await diary.refresh() }
                     }.tabItem { Label("Задания", systemImage: "checklist") }
                     NavigationStack {
                         List {
@@ -410,7 +492,7 @@ struct HomeworkView: View {
     private var current: Homework { diary.homeworks.first { $0.homework_entry_student_id == homework.homework_entry_student_id } ?? homework }
     var body: some View {
         List {
-            Section("Задание") { Text(current.description ?? "Описание отсутствует"); if let date = current.date { LabeledContent("Дата", value: date) } }
+            Section("Задание") { Text(current.description ?? "Описание отсутствует"); if let date = current.date { LabeledContent("Дата", value: readableDate(date)) } }
             if let attachments = current.attachments, !attachments.isEmpty {
                 Section("Вложения") {
                     ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
@@ -428,7 +510,7 @@ struct HomeworkView: View {
                 }
                 if uploading { ProgressView("Загрузка файла") }
                 if let resultMessage { Text(resultMessage).font(.footnote) }
-                if let error = diary.error { Text(error).foregroundStyle(.red).font(.footnote) }
+                if let error = diary.homeworkError { Text(error).foregroundStyle(.red).font(.footnote) }
             }
         }.navigationTitle(current.subject_name ?? "Задание")
         .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.item]) { result in
@@ -469,7 +551,7 @@ struct MealsView: View {
             if let limit = diary.mealBalance?.expenseConstraints?.expenseDayLimit { LabeledContent("Лимит в день", value: String(format: "%.2f ₽", limit)) }
             Section("Покупки") {
                 if let error = diary.servicesErrors["orders"] { Text(error).foregroundStyle(.red) }
-                ForEach(diary.mealOrders) { order in VStack(alignment: .leading, spacing: 4) { Text(order.items?.first?.complex?.name ?? order.items?.first?.dish?.name ?? "Покупка"); if let amount = order.price ?? order.totalPrice { Text(String(format: "%.2f ₽", Double(amount) / 100)).foregroundStyle(.secondary) }; if let date = order.createdAt { Text(date).font(.caption).foregroundStyle(.secondary) } } }
+                ForEach(diary.mealOrders) { order in VStack(alignment: .leading, spacing: 4) { Text(order.items?.first?.complex?.name ?? order.items?.first?.dish?.name ?? "Покупка"); if let amount = order.price ?? order.totalPrice { Text(String(format: "%.2f ₽", Double(amount) / 100)).foregroundStyle(.secondary) }; if let date = order.createdAt { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } } }
             }
         }.navigationTitle("Питание").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
     }
@@ -484,7 +566,7 @@ struct PortfolioView: View {
         }.navigationTitle("Портфолио").task { await diary.refreshServices() }.refreshable { await diary.refreshServices() }
     }
     private func portfolioRow(_ item: PortfolioItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) { Text(item.name ?? "Без названия").font(.headline); if let text = item.description { Text(text) }; if let date = item.date ?? item.startDate { Text(date).font(.caption).foregroundStyle(.secondary) } }
+        VStack(alignment: .leading, spacing: 4) { Text(item.name ?? "Без названия").font(.headline); if let text = item.description { Text(text) }; let context = [item.category?.value, item.levelReward?.value, item.rewardType?.value].compactMap { $0 }.filter { !$0.isEmpty }; if !context.isEmpty { Text(context.joined(separator: " · ")).font(.subheadline) }; if let date = item.date ?? item.startDate { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } }
     }
 }
 struct RankView: View {
@@ -492,6 +574,8 @@ struct RankView: View {
     var body: some View {
         List {
             if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["rank"] { Text(error).foregroundStyle(.red) }
+            else if diary.serviceLoading { ProgressView("Загрузка рейтинга") }
+            else if diary.ranks.isEmpty { Text("Рейтинг пока недоступен или пуст.").foregroundStyle(.secondary) }
             ForEach(Array(diary.ranks.enumerated()), id: \.offset) { index, item in
                 HStack {
                     Text(item.rank?.rankPlace.map(String.init) ?? "—").font(.headline).frame(width: 35)
@@ -517,10 +601,14 @@ struct GameProfileView: View {
     }
 }
 struct SubjectDetail: View {
+    @EnvironmentObject var diary: Diary
     let subject: SubjectAverage
     @State private var target = 4.5
+    @State private var fetchedMarks: [Mark]?
+    @State private var loadError: String?
+    private var relevantMarks: [Mark] { fetchedMarks ?? subject.marks ?? [] }
     private var projection: String {
-        let values = (subject.marks ?? []).compactMap { mark -> (Double, Double)? in
+        let values = relevantMarks.compactMap { mark -> (Double, Double)? in
             guard let text = mark.value, let value = Double(text.replacingOccurrences(of: ",", with: ".")), (1...5).contains(value) else { return nil }
             let weight = mark.weight ?? 1
             return weight > 0 ? (value, weight) : nil
@@ -538,12 +626,20 @@ struct SubjectDetail: View {
                 LabeledContent("Средний балл", value: subject.average ?? "—")
                 if let count = subject.count { LabeledContent("Оценок", value: String(count)) }
             }
-            Section("Оценки") { ForEach(subject.marks ?? []) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date ?? "").foregroundStyle(.secondary) } } }
+            Section("Оценки") {
+                if let loadError { Text(loadError).foregroundStyle(.red) }
+                else if fetchedMarks == nil { ProgressView() }
+                else if relevantMarks.isEmpty { Text("Оценки не найдены за выбранный период.").foregroundStyle(.secondary) }
+                ForEach(relevantMarks) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date ?? "").foregroundStyle(.secondary) } }
+            }
             Section("Калькулятор") {
                 Stepper("Цель: \(target, specifier: "%.1f")", value: $target, in: 2.0...4.9, step: 0.1)
                 Text(projection).font(.subheadline).foregroundStyle(.secondary)
             }
-        }.navigationTitle(subject.subject_name ?? "Предмет")
+        }.navigationTitle(subject.subject_name ?? "Предмет").task {
+            do { fetchedMarks = try await diary.loadMarks(for: subject) }
+            catch { loadError = error.localizedDescription; fetchedMarks = subject.marks ?? [] }
+        }
     }
 }
 
