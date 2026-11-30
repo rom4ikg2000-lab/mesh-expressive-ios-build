@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct SubjectPeriodDTO: Decodable, Hashable {
+struct SubjectPeriodDTO: Decodable {
     let title: String?
     let value: String?
     let fixed_value: String?
