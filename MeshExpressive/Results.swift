@@ -31,18 +31,27 @@ struct Diagnostic: Decodable {
     }
 }
 
+private enum ResultsSection: String, CaseIterable {
+    case exams = "Экзамены"
+    case diagnostics = "Диагностики"
+    case prep = "Подготовка"
+}
+
 struct ResultsView: View {
     @EnvironmentObject var diary: Diary
-    @State private var diagnostics = false
+    @State private var section = ResultsSection.exams
+    @State private var prepFilter = ExamPrepFilter.all
     @State private var revision = UUID()
     var body: some View {
         List {
-            Picker("Раздел", selection: $diagnostics) {
-                Text("Экзамены").tag(false)
-                Text("Диагностики").tag(true)
+            Picker("Раздел", selection: $section) {
+                ForEach(ResultsSection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
-            if let guid = diary.student?.contingent_guid, !guid.isEmpty {
-                if diagnostics {
+            if section == .prep {
+                ExamPrepCatalogRows(filter: $prepFilter)
+                    .id(revision)
+            } else if let guid = diary.student?.contingent_guid, !guid.isEmpty {
+                if section == .diagnostics {
                     LoadedRows(fetch: { () -> [DiagnosticYear] in
                         let result: PortfolioData<DiagnosticYear> = try await diary.get("/api/portfolio/app/persons/\(guid)/diagnostic/independent-rating")
                         return result.data.filter { !($0.independentDiagnosticRating ?? []).isEmpty }

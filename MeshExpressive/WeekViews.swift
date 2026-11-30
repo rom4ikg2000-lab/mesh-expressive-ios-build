@@ -87,10 +87,20 @@ private struct WeekHeader: View {
 private struct PlannerProblem: View {
     let message: String
     let retry: () async -> Void
+    @State private var retrying = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(message).foregroundStyle(.secondary)
-            Button("Попробовать ещё раз") { Task { await retry() } }
+            HStack(spacing: 10) {
+                Button("Попробовать ещё раз") {
+                    retrying = true
+                    Task {
+                        await retry()
+                        retrying = false
+                    }
+                }.disabled(retrying)
+                if retrying { ProgressView().controlSize(.small) }
+            }
         }
     }
 }

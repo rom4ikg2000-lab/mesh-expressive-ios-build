@@ -198,7 +198,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         lastPhoneDay = SchoolWeek.key(now)
     }
     private let auth = MeshAuth()
-    private let readSession: URLSession
+    let readSession: URLSession
     init(readSession: URLSession = .shared) { self.readSession = readSession }
     private var refreshTask: Task<String, Error>?
     private var refreshGeneration = 0
@@ -293,6 +293,39 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let decoded = try JSONDecoder().decode(T.self, from: data)
         cache(data, for: url)
         return decoded
+    }
+
+    func fetchExternal(_ url: URL, authorized: Bool = false, globalRoleId: Int? = nil, noCache: Bool = false) async throws -> Data {
+        let session = sessionGeneration
+        var req = URLRequest(url: url)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+        if noCache { req.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
+        if authorized {
+            guard let token else { throw AuthError.missingToken }
+            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            req.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        }
+        if let globalRoleId {
+            req.setValue(String(globalRoleId), forHTTPHeaderField: "x-mes-globalRoleId")
+        }
+        var (data, response) = try await readSession.data(for: req)
+        if authorized, (response as? HTTPURLResponse)?.statusCode == 401 {
+            let task: Task<String, Error>
+            if let existing = refreshTask { task = existing }
+            else { task = Task { try await auth.refresh() }; refreshTask = task }
+            do {
+                let newToken = try await task.value
+                guard session == sessionGeneration else { throw CancellationError() }
+                refreshTask = nil; self.token = newToken
+                req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
+                (data, response) = try await readSession.data(for: req)
+            } catch { refreshTask = nil; throw error }
+        }
+        guard session == sessionGeneration else { throw CancellationError() }
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        return data
     }
     func loadProfile() async throws {
         if profileID == "0", let candidates: [ProfileCandidate] = try? await get("/api/ej/acl/v1/mod-acl/users/profile_info"), let first = candidates.sorted(by: { ($0.type == "StudentProfile" ? 0 : 1) < ($1.type == "StudentProfile" ? 0 : 1) }).first(where: { $0.id > 0 }) { profileID = String(first.id); try SecureStore.save(profileID, key: "profile_id") }
@@ -572,6 +605,7 @@ struct ContentView: View {
                             NavigationLink("Питание") { MealsView() }
                             NavigationLink("Портфолио") { PortfolioView() }
                             NavigationLink("Экзамены и диагностики") { ResultsView() }
+                            NavigationLink("Подготовка к ОГЭ и ЕГЭ") { ExamPrepScreen() }
                             NavigationLink("Рейтинг класса") { RankView() }
                             NavigationLink("Звёзды и уровень") { GameProfileView() }
                             Picker("Оформление", selection: $appearance) { Text("Как в системе").tag(0); Text("Светлое").tag(1); Text("Тёмное").tag(2) }

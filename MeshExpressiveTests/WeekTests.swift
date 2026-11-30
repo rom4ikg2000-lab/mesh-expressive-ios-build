@@ -22,4 +22,14 @@ final class WeekTests: XCTestCase {
         let data = Data(#"[{"date":"2026-11-30","lesson_date_time":"2026-12-01T10:00:00"},{"date":"2026-12-02","lesson_date_time":""}]"#.utf8)
         XCTAssertEqual(try JSONDecoder().decode([Homework].self, from: data).map(\.dueDay), ["2026-12-01","2026-12-02"])
     }
+
+    func testMonthBoundaryAndWeekRequestIdentity() throws {
+        let zone = TimeZone(secondsFromGMT: 10800)!
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-30T10:00:00Z"))
+        let week = SchoolWeek(containing: date, timeZone: zone)
+        XCTAssertEqual(week.startKey, "2026-11-30")
+        XCTAssertEqual(week.endKey, "2026-12-06")
+        XCTAssertNotEqual(WeekRequest(student: 1, monday: week.startKey), WeekRequest(student: 2, monday: week.startKey))
+        XCTAssertNotEqual(WeekRequest(student: 1, monday: "2026-11-23"), WeekRequest(student: 1, monday: "2026-11-30"))
+    }
 }
