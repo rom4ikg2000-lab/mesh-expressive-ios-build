@@ -749,6 +749,23 @@ struct ContentView: View {
     var body: some View {
         Group {
             if diary.token == nil {
+                loginView
+            } else {
+                mainTabView
+            }
+        }.tint(.indigo)
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                diary.followPhoneDay()
+                if diary.token != nil && diary.student != nil {
+                    Task { _ = await diary.pollNotificationsAndChanges() }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
+    }
+
+    @ViewBuilder private var loginView: some View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Image(systemName: "book.closed.fill").font(.system(size: 52)).foregroundStyle(.indigo)
@@ -820,7 +837,9 @@ struct ContentView: View {
                         if let error = diary.error { Text(error).foregroundStyle(.red).font(.footnote) }
                     }.padding(28)
                 }
-            } else {
+    }
+
+    @ViewBuilder private var mainTabView: some View {
                 TabView {
                     NavigationStack { WeeklyScheduleView() }.tabItem { Label("Расписание", systemImage: "calendar") }
                     NavigationStack { HomeworkListView() }.tabItem { Label("Задания", systemImage: "checklist") }
@@ -920,17 +939,6 @@ struct ContentView: View {
                     }.tabItem { Label("Профиль", systemImage: "person") }
                 }.task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
-            }
-        }.tint(.indigo)
-        .onChange(of: scenePhase) { phase in
-            if phase == .active {
-                diary.followPhoneDay()
-                if diary.token != nil && diary.student != nil {
-                    Task { _ = await diary.pollNotificationsAndChanges() }
-                }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
     }
 }
 struct HomeworkRow: View {

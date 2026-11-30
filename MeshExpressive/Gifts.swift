@@ -57,11 +57,13 @@ struct GiftPersonDTO: Decodable, Hashable {
             }
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(Int64.self, forKey: .id)
-        gamificationId = try c.decodeIfPresent(String.self, forKey: .gamificationId)
-        firstName = try c.decodeIfPresent(String.self, forKey: .firstName)
-        lastName = try c.decodeIfPresent(String.self, forKey: .lastName)
-        middleName = try c.decodeIfPresent(String.self, forKey: .middleName)
+        self.init(
+            id: try c.decodeIfPresent(Int64.self, forKey: .id),
+            gamificationId: try c.decodeIfPresent(String.self, forKey: .gamificationId),
+            firstName: try c.decodeIfPresent(String.self, forKey: .firstName),
+            lastName: try c.decodeIfPresent(String.self, forKey: .lastName),
+            middleName: try c.decodeIfPresent(String.self, forKey: .middleName)
+        )
     }
 
     var displayName: String {
@@ -952,17 +954,20 @@ struct GiftSendView: View {
         }
     }
 
+    @MainActor
     private func loadInitialOptions() async {
         loadingOptions = true
         defer { loadingOptions = false }
 
+        let classUid = diary.student?.class_unit_id
+        let schoolId = diary.student?.school_id
         async let showcaseTask: [RewardItemDTO]? = try? diary.fetchGiftsShowcase()
         async let classmatesTask: [PersonSearchItemDTO]? = {
-            guard let classUid = diary.student?.class_unit_id else { return nil }
+            guard let classUid else { return nil }
             return try? await diary.fetchClassmates(classUid: String(classUid))
         }()
         async let classesTask: [SchoolClassSearchItemDTO]? = {
-            guard let schoolId = diary.student?.school_id else { return nil }
+            guard let schoolId else { return nil }
             return try? await diary.fetchSchoolClasses(organizationId: schoolId)
         }()
 
