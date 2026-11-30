@@ -1,5 +1,6 @@
 name: MeshExpressive
 options:
+  developmentLanguage: ru
   deploymentTarget:
     iOS: '16.0'
 schemes:
@@ -26,6 +27,8 @@ targets:
     info:
       path: MeshExpressive/Info.plist
       properties:
+        CFBundleDevelopmentRegion: ru
+        CFBundleLocalizations: [ru]
         CFBundleURLTypes:
           - CFBundleURLSchemes: [dnevnik-mes]
         UILaunchScreen: {}

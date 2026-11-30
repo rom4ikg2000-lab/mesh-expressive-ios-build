@@ -9,6 +9,7 @@ struct Student: Decodable, Identifiable {
     let class_name: String?
     let contingent_guid: String?
     let class_unit_id: Int64?
+    let class_level_id: Int?
     var title: String { [first_name, last_name].compactMap { $0 }.joined(separator: " ") }
 }
 struct ProfileResponse: Decodable { let profile: Student?; let children: [Student]? }
@@ -67,6 +68,8 @@ struct LessonMaterial: Decodable { let title: String?; let type_name: String?; l
 struct LessonMaterialURL: Decodable { let url: String?; let type: String? }
 struct Homework: Decodable, Identifiable {
     let homework_entry_student_id: Int64?
+    let materials_amount: HomeworkMaterialSummary?
+    let lesson_date_time: String?
     let subject_name: String?
     let description: String?
     let date: String?
@@ -113,15 +116,15 @@ struct MealOrderResponse: Decodable { let orders: [MealOrder]? }
 struct MealOrder: Decodable, Identifiable { let orderId: Int64?; let createdAt: String?; let price: Int?; let totalPrice: Int?; let items: [MealOrderItem]?; var id: Int64 { orderId ?? 0 } }
 struct MealOrderItem: Decodable { let complex: MealDish?; let dish: MealDish? }
 struct MealDish: Decodable { let name: String?; let price: Int? }
-struct ClassRank: Decodable, Identifiable {
+struct ClassRank: Decodable {
     let personId: String?
     let rank: ClassRankDetail?
-    var id: String { personId ?? UUID().uuidString }
 }
-struct ClassRankDetail: Decodable { let rankPlace: Int?; let averageMarkFive: Double?; let rankStatus: String? }
+struct ClassRankDetail: Decodable {
+    let rankPlace, rankPlace30: Int?
+    let averageMarkFive, averageMarkFive30: Double?
+}
 struct GameProfile: Decodable { let id: Int64?; let gamificationId: String?; let firstName: String?; let lastName: String?; let balance: Int?; let spentPoints: Int?; let level: Int?; let points: Int?; let nextLevelXp: Int? }
-struct GameWorkResponse: Decodable { let content: [GameWork]? }
-struct GameWork: Decodable, Identifiable { let id: String; let name: String?; let description: String?; let points: Int?; let state: String?; let executionStatus: String?; let isPointsAvailable: Bool? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
 func readableDate(_ raw: String) -> String {
     let prefix = String(raw.prefix(10))
@@ -168,10 +171,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     @Published var events: [PortfolioItem] = []
     @Published var mealBalance: MealBalance?
     @Published var mealOrders: [MealOrder] = []
-    @Published var ranks: [ClassRank] = []
     @Published var gameProfile: GameProfile?
-    @Published var gameWorks: [GameWork] = []
-    @Published var gameWorkError: String?
     @Published var servicesErrors: [String: String] = [:]
     @Published var additionalError: String?
     @Published var date = Date()
@@ -193,7 +193,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         refreshTask?.cancel(); refreshTask = nil
         for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret"] { SecureStore.delete(key) }
         try? FileManager.default.removeItem(at: cacheDirectory)
-        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; ranks = []; gameProfile = nil; gameWorks = []; servicesErrors = [:]; error = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; offline = false; busy = false
+        token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; gameProfile = nil; servicesErrors = [:]; error = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; offline = false; busy = false
     }
     private var cacheDirectory: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("diary-cache", isDirectory: true) }
     private func cacheURL(_ url: URL) -> URL {
@@ -210,7 +210,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             try data.write(to: cacheURL(url), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch { /* A cache failure must not affect a successful server request. */ }
     }
-    private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
+    func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
         let session = sessionGeneration
         let absolutePath = path.hasPrefix("/") ? path : "/api/family/mobile/v1/" + path
@@ -384,28 +384,56 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
         await refresh()
     }
-    private func gameRequest<T: Decodable>(_ path: String, method: String, body: [String: Any]? = nil) async throws -> T {
+    var gameID: Int64? {
+        [gameProfile?.id, Int64(profileID)].compactMap { $0 }.first { $0 > 0 }
+    }
+    func schoolData(_ url: URL, method: String, body: [String: Any]? = nil) async throws -> Data {
         guard let token else { throw AuthError.missingToken }
-        guard let url = URL(string: "https://school.mos.ru/api/gamification/v1/" + path) else { throw AuthError.invalidResponse }
-        var request = URLRequest(url: url); request.httpMethod = method
+        let session = sessionGeneration
+        var request = URLRequest(url: url)
+        if url.path.hasPrefix("/api/family/materials/") {
+            request.setValue("1", forHTTPHeaderField: "x-mes-globalroleid")
+            request.setValue(token, forHTTPHeaderField: "Auth-Token")
+        }
+        request.httpMethod = method
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
         request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
         request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
-        if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
         let (data, response) = try await URLSession.shared.data(for: request)
+        guard session == sessionGeneration else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
-    func loadGameWorks() async {
-        guard let numericID = gameProfile?.id, numericID > 0 else { gameWorkError = "Не удалось получить профиль геймификации."; return }
-        let gamificationID = String(numericID)
-        do {
-            let result: GameWorkResponse = try await gameRequest("profiles/\(gamificationID)/works/search", method: "POST", body: ["pagination": ["pageNumber": 1, "pageSize": 20], "filters": ["states": ["ACCESSIBLE"], "workTypeIds": [0]]])
-            gameWorks = result.content ?? []; gameWorkError = nil
-        } catch { gameWorkError = error.localizedDescription }
+    func partnerLink(work: String, material: String, homework: Bool = false) async throws -> URL {
+        guard let token else { throw AuthError.missingToken }
+        let base = URL(string: "https://school.mos.ru")!
+        var components = URLComponents(url: base.appendingPathComponent("api/ej/partners/v1/homeworks/launch"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "material_id", value: material), URLQueryItem(name: homework ? "homework_entry_id" : "work_id", value: work)]
+        guard let url = components.url else { throw AuthError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue(token, forHTTPHeaderField: "Auth-Token")
+        request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
+        request.setValue("student", forHTTPHeaderField: "x-mes-role")
+        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        let (data, response) = try await URLSession.shared.data(for: request, delegate: PartnerRedirect())
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        if (300..<400).contains(http.statusCode), let link = webLink(http.value(forHTTPHeaderField: "Location"), relativeTo: url) { return link }
+        guard (200..<300).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        let object = try? JSONDecoder().decode([String: String].self, from: data)
+        let raw = object?["url"] ?? object?["link"] ?? String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw, raw.hasPrefix("/") || raw.lowercased().hasPrefix("https://") || raw.lowercased().hasPrefix("http://"),
+              let link = webLink(raw, relativeTo: base) else { throw AuthError.invalidResponse }
+        return link
     }
+
     func refreshServices(section: String) async {
         serviceLoading = true; defer { serviceLoading = false }
         guard let student else { return }
@@ -432,10 +460,6 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         catch { servicesErrors["meals"] = error.localizedDescription }
         do { let result: MealOrderResponse = try await get("/api/food/meals/v3/orders", query: ["clientId": jsonObject, "from": start, "to": end]); mealOrders = result.orders ?? [] }
         catch { servicesErrors["orders"] = error.localizedDescription } }
-        if section == "rank" { if let classId = student.class_unit_id, classId > 0 {
-            do { ranks = try await get("/api/ej/rating/v1/rank/class", query: ["personId": guid, "classUnitId": String(classId), "date": end]) }
-            catch { servicesErrors["rank"] = error.localizedDescription }
-        } else { servicesErrors["rank"] = "В профиле отсутствует идентификатор класса." } }
         if section == "game" { do { gameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid]) }
         catch { servicesErrors["game"] = error.localizedDescription } }
     }
@@ -446,7 +470,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     @AppStorage("appearance") private var appearance = 0
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(diary).preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+            ContentView().environmentObject(diary).environment(\.locale, Locale(identifier: "ru_RU")).preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
         }
     }
 }
@@ -468,7 +492,7 @@ struct ContentView: View {
                 TabView {
                     NavigationStack {
                         List {
-                            DatePicker("Дата", selection: $diary.date, displayedComponents: .date).environment(\.locale, Locale(identifier: "ru_RU")).onChange(of: diary.date) { _ in Task { await diary.refresh() } }
+                            DiaryDatePicker(selection: $diary.date).onChange(of: diary.date) { _ in Task { await diary.refresh() } }
                             if let message = diary.scheduleError { Text("Не удалось загрузить расписание: \(message)").foregroundStyle(.red) }
                             else if diary.lessons.isEmpty && !diary.busy { Text("Нет занятий за выбранный день").foregroundStyle(.secondary) }
                             ForEach(diary.lessons) { lesson in NavigationLink { LessonView(lesson: lesson) } label: { VStack(alignment: .leading, spacing: 5) { Text(lesson.subject_name ?? "Урок").font(.headline); Text([lesson.begin_time, lesson.end_time, lesson.room_name].compactMap { $0 }.joined(separator: "  ")).font(.subheadline).foregroundStyle(.secondary) } } }
@@ -478,7 +502,7 @@ struct ContentView: View {
                     NavigationStack {
                         List {
                             if !diary.subjects.isEmpty { Section("Предметы") { ForEach(diary.subjects) { subject in NavigationLink { SubjectDetail(subject: subject) } label: { HStack { Text(subject.subject_name ?? "Предмет"); Spacer(); Text(subject.average ?? "—").foregroundStyle(.secondary) } } } } }
-                            Section("Последние оценки") { ForEach(diary.marks) { mark in HStack { Text(mark.value ?? "—").font(.title2.bold()).foregroundStyle(.indigo).frame(width: 40); VStack(alignment: .leading) { Text(mark.subject_name ?? "Предмет"); Text([mark.date, mark.control_form_name].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } } }
+                            Section("Последние оценки") { ForEach(diary.marks) { mark in HStack { Text(mark.value ?? "—").font(.title2.bold()).foregroundStyle(.indigo).frame(width: 40); VStack(alignment: .leading) { Text(mark.subject_name ?? "Предмет"); Text([mark.date.map(readableDate), mark.control_form_name].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) } } } }
                         }.navigationTitle("Оценки").refreshable { await diary.refresh() }
                     }.tabItem { Label("Оценки", systemImage: "star") }
                     NavigationStack {
@@ -487,6 +511,7 @@ struct ContentView: View {
                             NavigationLink("Проходы в школу") { VisitsView() }
                             NavigationLink("Питание") { MealsView() }
                             NavigationLink("Портфолио") { PortfolioView() }
+                            NavigationLink("Экзамены и диагностики") { ResultsView() }
                             NavigationLink("Рейтинг класса") { RankView() }
                             NavigationLink("Звёзды и уровень") { GameProfileView() }
                             Picker("Оформление", selection: $appearance) { Text("Как в системе").tag(0); Text("Светлое").tag(1); Text("Тёмное").tag(2) }
@@ -510,14 +535,15 @@ struct HomeworkListView: View {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()).map { formatter.string(from: $0) }
         return diary.homeworks.filter { item in
-            if filter == 1 { return item.date.map { String($0.prefix(10)) } == tomorrow }
+            if filter == 1 { return (item.lesson_date_time ?? item.date).map { String($0.prefix(10)) } == tomorrow }
             if filter == 2 { return item.is_done != true }
+            if filter == 3 { return item.materials_amount?.hasDigital == true }
             return true
         }
     }
     var body: some View {
         List {
-            Picker("Фильтр", selection: $filter) { Text("Все").tag(0); Text("На завтра").tag(1); Text("Не сделаны").tag(2) }.pickerStyle(.segmented)
+            Picker("Фильтр", selection: $filter) { Text("Все").tag(0); Text("На завтра").tag(1); Text("Активные").tag(2); Text("С ЦДЗ").tag(3) }.pickerStyle(.segmented)
             if let message = diary.homeworkListError { Text("Не удалось загрузить задания: \(message)").foregroundStyle(.red) }
             else if filtered.isEmpty && !diary.busy { Text("Заданий не найдено").foregroundStyle(.secondary) }
             ForEach(filtered) { homework in NavigationLink { HomeworkView(homework: homework) } label: { HomeworkRow(homework: homework) } }
@@ -530,6 +556,9 @@ struct HomeworkRow: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(homework.subject_name ?? "Задание").font(.headline)
             if let description = homework.description { Text(description).lineLimit(3) }
+            if let count = homework.materials_amount?.count, count > 0 {
+                Label("Материалы: \(count)", systemImage: "paperclip").font(.caption)
+            }
             Text([homework.date.map(readableDate), homework.is_done == true ? "Выполнено" : nil].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -573,6 +602,11 @@ struct HomeworkView: View {
     var body: some View {
         List {
             Section("Задание") { Text(current.description ?? "Описание отсутствует"); if let date = current.date { LabeledContent("Дата", value: readableDate(date)) } }
+            if let summary = current.materials_amount, summary.count > 0 {
+                Section("Материалы учителя") {
+                    HomeworkMaterialsView(homework: current, summary: summary)
+                }
+            }
             if let attachments = current.attachments, !attachments.isEmpty {
                 Section("Вложения") {
                     ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
@@ -609,7 +643,7 @@ struct AttendanceView: View {
         List {
             if let message = diary.additionalError { Text(message).foregroundStyle(.red) }
             if diary.attendance.isEmpty && diary.additionalError == nil { Text("Нет записей за выбранный период").foregroundStyle(.secondary) }
-            ForEach(diary.attendance) { day in VStack(alignment: .leading, spacing: 4) { Text(day.date).font(.headline); if let summary = day.summary { Text(summary) }; if let detail = day.description { Text(detail).foregroundStyle(.secondary) } } }
+            ForEach(diary.attendance) { day in VStack(alignment: .leading, spacing: 4) { Text(readableDate(day.date)).font(.headline); if let summary = day.summary { Text(summary) }; if let detail = day.description { Text(detail).foregroundStyle(.secondary) } } }
         }.navigationTitle("Посещаемость").refreshable { await diary.refresh() }
     }
 }
@@ -618,7 +652,7 @@ struct VisitsView: View {
     var body: some View {
         List {
             if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["visits"] { Text(error).foregroundStyle(.red) }
-            ForEach(diary.visits) { day in Section(day.date) { ForEach(Array((day.visits ?? []).enumerated()), id: \.offset) { _, visit in VStack(alignment: .leading) { if let entry = visit.in { Text("Вход: \(entry)") }; if let exit = visit.out { Text("Выход: \(exit)") }; if let duration = visit.duration { Text("Время в школе: \(duration)").foregroundStyle(.secondary) } } } } }
+            ForEach(diary.visits) { day in Section(readableDate(day.date)) { ForEach(Array((day.visits ?? []).enumerated()), id: \.offset) { _, visit in VStack(alignment: .leading) { if let entry = visit.in { Text("Вход: \(entry)") }; if let exit = visit.out { Text("Выход: \(exit)") }; if let duration = visit.duration { Text("Время в школе: \(duration)").foregroundStyle(.secondary) } } } } }
         }.navigationTitle("Проходы").task { await diary.refreshServices(section: "visits") }.refreshable { await diary.refreshServices(section: "visits") }
     }
 }
@@ -649,27 +683,12 @@ struct PortfolioView: View {
         VStack(alignment: .leading, spacing: 4) { Text(item.name ?? "Без названия").font(.headline); if let text = item.description { Text(text) }; let context = [item.category?.value, item.levelReward?.value, item.rewardType?.value].compactMap { $0 }.filter { !$0.isEmpty }; if !context.isEmpty { Text(context.joined(separator: " · ")).font(.subheadline) }; if let date = item.date ?? item.startDate { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } }
     }
 }
-struct RankView: View {
-    @EnvironmentObject var diary: Diary
-    var body: some View {
-        List {
-            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["rank"] { Text(error).foregroundStyle(.red) }
-            else if diary.serviceLoading { ProgressView("Загрузка рейтинга") }
-            else if diary.ranks.isEmpty { Text("Рейтинг пока недоступен или пуст.").foregroundStyle(.secondary) }
-            ForEach(Array(diary.ranks.enumerated()), id: \.offset) { index, item in
-                HStack {
-                    Text(item.rank?.rankPlace.map(String.init) ?? "—").font(.headline).frame(width: 35)
-                    VStack(alignment: .leading) { Text(item.personId == diary.student?.contingent_guid ? "Вы" : "Ученик \(index + 1)"); if let average = item.rank?.averageMarkFive { Text(String(format: "Средний балл: %.2f", average)).font(.caption).foregroundStyle(.secondary) } }
-                }
-            }
-        }.navigationTitle("Рейтинг класса").task { await diary.refreshServices(section: "rank") }.refreshable { await diary.refreshServices(section: "rank") }
-    }
-}
 struct GameProfileView: View {
     @EnvironmentObject var diary: Diary
     var body: some View {
         List {
             if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["game"] { Text(error).foregroundStyle(.red) }
+            if diary.serviceLoading && diary.gameProfile == nil { ProgressView("Загрузка профиля") }
             if let profile = diary.gameProfile {
                 if let balance = profile.balance { LabeledContent("Звёзды", value: String(balance)) }
                 if let spent = profile.spentPoints { LabeledContent("Потрачено", value: String(spent)) }
@@ -679,22 +698,6 @@ struct GameProfileView: View {
                 NavigationLink("Задания за звёзды") { GameWorksView() }
             }
         }.navigationTitle("Звёзды").task { await diary.refreshServices(section: "game") }.refreshable { await diary.refreshServices(section: "game") }
-    }
-}
-struct GameWorksView: View {
-    @EnvironmentObject var diary: Diary
-    var body: some View {
-        List {
-            if let error = diary.gameWorkError { Text(error).foregroundStyle(.red) }
-            ForEach(diary.gameWorks) { work in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(work.name ?? "Задание").font(.headline)
-                    if let description = work.description { Text(description) }
-                    if let points = work.points { Text("Награда: \(points) звёзд").font(.caption).foregroundStyle(.secondary) }
-                    if let status = work.executionStatus { Text(status).font(.caption).foregroundStyle(.secondary) }
-                }
-            }
-        }.navigationTitle("Задания за звёзды").task { await diary.loadGameWorks() }.refreshable { await diary.loadGameWorks() }
     }
 }
 struct SubjectDetail: View {
@@ -711,11 +714,11 @@ struct SubjectDetail: View {
             return weight > 0 ? (value, weight) : nil
         }
         guard !values.isEmpty else { return "Для расчёта нужны числовые оценки." }
-        if let expected = subject.count, expected != values.count { return "Нельзя точно рассчитать: загружены не все оценки текущего периода." }
+        if let expected = subject.count, expected > relevantMarks.count { return "Нельзя точно рассчитать: загружены не все оценки текущего периода." }
         let weightedSum = values.reduce(0) { $0 + $1.0 * $1.1 }
         let totalWeight = values.reduce(0) { $0 + $1.1 }
         guard weightedSum / totalWeight < target else { return "Целевой средний балл уже достигнут." }
-        let n = Int(ceil((target * totalWeight - weightedSum) / (5 - target)))
+        let n = Int(ceil((target * totalWeight - weightedSum) / (5 - target) - 1e-9))
         return "Потребуется пятёрок с весом 1: \(n)."
     }
     var body: some View {
@@ -728,7 +731,7 @@ struct SubjectDetail: View {
                 if let loadError { Text(loadError).foregroundStyle(.red) }
                 else if fetchedMarks == nil { ProgressView() }
                 else if relevantMarks.isEmpty { Text("Оценки не найдены за выбранный период.").foregroundStyle(.secondary) }
-                ForEach(relevantMarks) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date ?? "").foregroundStyle(.secondary) } }
+                ForEach(relevantMarks) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date.map(readableDate) ?? "").foregroundStyle(.secondary) } }
             }
             Section("Калькулятор") {
                 Stepper("Цель: \(target, specifier: "%.1f")", value: $target, in: 2.0...4.9, step: 0.1)
