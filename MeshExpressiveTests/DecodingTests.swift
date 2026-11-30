@@ -21,5 +21,25 @@ final class DecodingTests: XCTestCase {
         let result = try JSONDecoder().decode(Homework.self, from: Data(json.utf8))
         XCTAssertEqual(result.attachments?.first?.name, "решение.pdf")
     }
+    func testEventCalendarMapsSchedule() throws {
+        let json = #"{"response":[{"id":7,"source":"PLAN","subject_name":"История","start_at":"2026-11-30T09:15:00","finish_at":"2026-11-30T10:00:00"}]}"#
+        let event = try XCTUnwrap(JSONDecoder().decode(CalendarEvents.self, from: Data(json.utf8)).response?.first)
+        let lesson = Lesson(event: event)
+        XCTAssertEqual(lesson.id, "7")
+        XCTAssertEqual(lesson.subject_name, "История")
+        XCTAssertEqual(lesson.begin_time, "09:15")
+        XCTAssertEqual(lesson.eventSource, "PLAN")
+    }
+    func testVisitWindowsHaveAtMostSevenDaysAndNoOverlap() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let end = calendar.date(from: DateComponents(year: 2026, month: 11, day: 30))!
+        let windows = visitDateWindows(ending: end, calendar: calendar)
+        XCTAssertEqual(windows.count, 4)
+        for (index, window) in windows.enumerated() {
+            XCTAssertEqual(calendar.dateComponents([.day], from: window.0, to: window.1).day, 6)
+            if index > 0 { XCTAssertEqual(calendar.dateComponents([.day], from: window.1, to: windows[index - 1].0).day, 1) }
+        }
+    }
 }
 
