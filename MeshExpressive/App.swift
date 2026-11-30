@@ -139,6 +139,13 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
         return (from, to)
     }
 }
+func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
+    marks.filter { mark in
+        if let target = subject.subject_id, let actual = mark.subject_id { return target == actual }
+        guard let expected = subject.subject_name, let actual = mark.subject_name else { return false }
+        return expected.localizedCaseInsensitiveCompare(actual) == .orderedSame
+    }
+}
 
 @MainActor final class Diary: ObservableObject {
     @Published var token: String? = SecureStore.load("mesh_token")
@@ -330,11 +337,7 @@ func visitDateWindows(ending end: Date, calendar: Calendar = .current) -> [(Date
         let from = subject.start.map { String($0.prefix(10)) } ?? formatter.string(from: fallbackStart)
         let to = subject.end.map { String($0.prefix(10)) } ?? formatter.string(from: now)
         let result: Payload<Mark> = try await get("marks", query: ["student_id": String(student.id), "from": from, "to": to])
-        return (result.payload ?? []).filter { mark in
-            if let target = subject.subject_id, let actual = mark.subject_id { return target == actual }
-            guard let expected = subject.subject_name, let actual = mark.subject_name else { return false }
-            return expected.localizedCaseInsensitiveCompare(actual) == .orderedSame
-        }
+        return marksForSubject(subject, from: result.payload ?? [])
     }
     func uploadHomework(_ homework: Homework, file: URL) async throws {
         guard let id = homework.homework_entry_student_id, let token else { throw AuthError.invalidResponse }
