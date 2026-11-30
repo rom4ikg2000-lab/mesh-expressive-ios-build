@@ -59,7 +59,7 @@ final class RegionAndNotificationTests: XCTestCase {
         """
         let persons = try JSONDecoder().decode([PersonSearchItemDTO].self, from: Data(json.utf8))
         let names = NotificationCenterHelper.birthdayNames(from: persons, selfGamificationID: "ME")
-        XCTAssertEqual(names, ["Анна Сидорова"])
+        XCTAssertEqual(names, ["Сидорова Анна"])
     }
 
     func testGosuslugiIntervalAndDatamartMapping() throws {
