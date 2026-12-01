@@ -396,7 +396,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     ) {
         let isFamilyMobilePath = absolutePath.hasPrefix("/api/family/mobile/")
             || absolutePath.hasPrefix("/api/profeducation/family/mobile/")
-        let isMoscowRegion = activeRegion.region == .moscow
+        let isMoscowRegion = activeRegion.isMoscowRegion
 
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
