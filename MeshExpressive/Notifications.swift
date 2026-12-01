@@ -280,6 +280,8 @@ extension Diary {
 struct SettingsView: View {
     @EnvironmentObject var diary: Diary
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @AppStorage("amoled_dark") private var amoledDark = false
     @State private var prefs = NotificationPreferences.load()
     @State private var authStatus: UNAuthorizationStatus = .notDetermined
     @State private var statusMessage: String?
@@ -308,6 +310,12 @@ struct SettingsView: View {
                     Text("Светлое").tag(1)
                     Text("Тёмное").tag(2)
                 }
+                Picker("Акцент Expressive", selection: $accentRaw) {
+                    ForEach(ExpressiveAccent.allCases) { accent in
+                        Text(accent.title).tag(accent.rawValue)
+                    }
+                }
+                Toggle("AMOLED-чёрный в тёмной теме", isOn: $amoledDark)
             }
 
             Section("Уведомления") {

@@ -228,7 +228,7 @@ final class AcademicExtrasTests: XCTestCase {
             }
             if path.hasSuffix("/survey/questionsAnswers") {
                 questionsRequests.append(url)
-                if url.query?.contains("classLevel=10") == true {
+                if url.query?.contains("parallel=10") == true {
                     let data = Data(#"{"groups":[{"id":1,"name":"Коммуникация","questions":[{"id":100,"text":"Слушает других","answers":[{"id":1001,"text":"Всегда","percent":100}]}]}]}"#.utf8)
                     return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
                 }
@@ -254,7 +254,7 @@ final class AcademicExtrasTests: XCTestCase {
         XCTAssertEqual(snapshot.studentSurvey?.resolvedSurveyID, 900)
         XCTAssertEqual(snapshot.teacherSurveys[42]?.resolvedGroups.first?.resolvedPercent, 80)
         XCTAssertEqual(questionsRequests.count, 2)
-        XCTAssertTrue(questionsRequests[1].query?.contains("classLevel=10") == true)
+        XCTAssertTrue(questionsRequests[1].query?.contains("parallel=10") == true)
     }
 
     @MainActor

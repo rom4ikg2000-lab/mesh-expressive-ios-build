@@ -50,23 +50,29 @@ struct SoftSkillsPeriodsResponseDTO: Decodable {
 
 struct SoftSkillsPeriodDTO: Decodable, Identifiable, Hashable {
     let id: Int?
+    let period_id: Int?
     let name: String?
     let title: String?
+    let period_name: String?
     let startDate: String?
     let endDate: String?
     let begin_date: String?
     let end_date: String?
     let isCurrent: Bool?
+    let is_current: Bool?
     let current: Bool?
     let active: Bool?
+    let exist_teacher_answer: Bool?
+    let exist_student_answer: Bool?
 
-    var resolvedID: Int { id ?? 0 }
+    var resolvedID: Int { period_id ?? id ?? 0 }
     var displayName: String {
+        if let period_name, !period_name.isEmpty { return period_name }
         if let name, !name.isEmpty { return name }
         if let title, !title.isEmpty { return title }
         return "Период \(resolvedID)"
     }
-    var isActive: Bool { isCurrent ?? current ?? active ?? false }
+    var isActive: Bool { is_current ?? isCurrent ?? current ?? active ?? false }
 }
 
 struct SoftSkillsTeacherSubjectsResponseDTO: Decodable {
@@ -81,6 +87,8 @@ struct SoftSkillsTeacherSubjectsResponseDTO: Decodable {
 
 struct SoftSkillsTeacherDTO: Decodable, Identifiable, Hashable {
     let id: Int64?
+    let staff_id: Int64?
+    let organization_id: Int64?
     let teacherId: Int64?
     let personId: String?
     let firstName: String?
@@ -88,10 +96,12 @@ struct SoftSkillsTeacherDTO: Decodable, Identifiable, Hashable {
     let middleName: String?
     let fullName: String?
     let fio: String?
+    let teacher_fio: String?
     let subjects: [SoftSkillsSubjectDTO]?
 
-    var resolvedID: Int64 { id ?? teacherId ?? 0 }
+    var resolvedID: Int64 { staff_id ?? id ?? teacherId ?? 0 }
     var displayName: String {
+        if let teacher_fio, !teacher_fio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return teacher_fio }
         if let fullName, !fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return fullName }
         if let fio, !fio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return fio }
         let parts = [lastName, firstName, middleName].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -101,13 +111,15 @@ struct SoftSkillsTeacherDTO: Decodable, Identifiable, Hashable {
 
 struct SoftSkillsSubjectDTO: Decodable, Identifiable, Hashable {
     let id: Int64?
+    let subject_id: Int64?
     let subjectId: Int64?
     let name: String?
+    let subject_name: String?
     let subjectName: String?
     let title: String?
 
-    var resolvedID: Int64 { id ?? subjectId ?? 0 }
-    var displayName: String { name ?? subjectName ?? title ?? "Предмет" }
+    var resolvedID: Int64 { subject_id ?? id ?? subjectId ?? 0 }
+    var displayName: String { subject_name ?? name ?? subjectName ?? title ?? "Предмет" }
 }
 
 struct SoftSkillsTeacherSurveyResponseDTO: Decodable {
@@ -335,15 +347,15 @@ extension Diary {
 
         let (periodsData, _) = try await requestData(
             "/api/soft_skills/v1/periods",
-            queryItems: [URLQueryItem(name: "studentPersonId", value: studentPersonId)],
+            queryItems: [URLQueryItem(name: "student_person_id", value: studentPersonId)],
             headers: headers
         )
         let periods = try decoder.decode(SoftSkillsPeriodsResponseDTO.self, from: periodsData).resolvedPeriods
         let resolvedPeriodId = periodId ?? periods.first(where: { $0.isActive })?.resolvedID ?? periods.first?.resolvedID
 
-        var teacherQuery = [URLQueryItem(name: "studentPersonId", value: studentPersonId)]
+        var teacherQuery = [URLQueryItem(name: "student_person_id", value: studentPersonId)]
         if let resolvedPeriodId {
-            teacherQuery.append(URLQueryItem(name: "periodId", value: String(resolvedPeriodId)))
+            teacherQuery.append(URLQueryItem(name: "period_id", value: String(resolvedPeriodId)))
         }
         let (teachersData, _) = try await requestData(
             "/api/soft_skills/v1/teacherSubjects/forStudent",
@@ -358,13 +370,20 @@ extension Diary {
             decoder: decoder
         )
 
-        var surveyQuery = [URLQueryItem(name: "studentPersonId", value: studentPersonId)]
+        let orgId = student?.effectiveSchoolID
+            ?? teachers.first(where: { ($0.organization_id ?? 0) > 0 })?.organization_id
+            ?? 0
+
+        var surveyQuery = [URLQueryItem(name: "student_person_id", value: studentPersonId)]
         if let resolvedPeriodId {
-            surveyQuery.append(URLQueryItem(name: "periodId", value: String(resolvedPeriodId)))
+            surveyQuery.append(URLQueryItem(name: "period_id", value: String(resolvedPeriodId)))
+        }
+        if orgId > 0 {
+            surveyQuery.append(URLQueryItem(name: "organization_id", value: String(orgId)))
         }
 
         let studentSurvey: SoftSkillsStudentSurveyResponseDTO?
-        if let (studentData, _) = try? await requestData(
+        if orgId > 0, let (studentData, _) = try? await requestData(
             "/api/soft_skills/v1/survey/studentSurvey",
             queryItems: surveyQuery,
             headers: headers
@@ -378,8 +397,10 @@ extension Diary {
         for teacher in teachers {
             let tid = teacher.resolvedID
             guard tid > 0 else { continue }
-            var tQuery = surveyQuery
-            tQuery.append(URLQueryItem(name: "teacherId", value: String(tid)))
+            let tOrgId = (teacher.organization_id ?? 0) > 0 ? teacher.organization_id! : orgId
+            var tQuery = [URLQueryItem(name: "student_person_id", value: studentPersonId), URLQueryItem(name: "staff_id", value: String(tid))]
+            if let resolvedPeriodId { tQuery.append(URLQueryItem(name: "period_id", value: String(resolvedPeriodId))) }
+            if tOrgId > 0 { tQuery.append(URLQueryItem(name: "organization_id", value: String(tOrgId))) }
             if let (tData, _) = try? await requestData(
                 "/api/soft_skills/v1/survey/teacherSurvey",
                 queryItems: tQuery,
@@ -417,7 +438,7 @@ extension Diary {
         guard let classLevelId else { return [] }
         let (fallbackData, _) = try await requestData(
             "/api/soft_skills/v1/survey/questionsAnswers",
-            queryItems: [URLQueryItem(name: "classLevel", value: String(classLevelId))],
+            queryItems: [URLQueryItem(name: "parallel", value: String(classLevelId))],
             headers: headers
         )
         return try decoder.decode(SoftSkillsQuestionsAnswersResponseDTO.self, from: fallbackData).resolvedGroups

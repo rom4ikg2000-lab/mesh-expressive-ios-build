@@ -2,6 +2,13 @@ import SwiftUI
 import CryptoKit
 import UniformTypeIdentifiers
 
+struct StudentSchool: Decodable {
+    let id: Int64?
+    let global_school_id: Int64?
+    let name: String?
+    let short_name: String?
+}
+
 struct Student: Decodable, Identifiable {
     var class_uid: String? = nil
     let id: Int64
@@ -12,7 +19,14 @@ struct Student: Decodable, Identifiable {
     let class_unit_id: Int64?
     let class_level_id: Int?
     let school_id: Int64?
+    let school: StudentSchool?
+    let grade_book_number: String?
+    let grade_book_date: String?
+    let profession_specialty_name: String?
+    let profession_specialty_code: String?
     var title: String { [first_name, last_name].compactMap { $0 }.joined(separator: " ") }
+    var effectiveSchoolID: Int64? { school_id ?? school?.global_school_id ?? school?.id }
+    var effectiveClassUID: String? { (class_uid?.isEmpty == false ? class_uid : nil) ?? class_unit_id.map(String.init) }
 
     init(
         id: Int64,
@@ -22,7 +36,9 @@ struct Student: Decodable, Identifiable {
         contingent_guid: String?,
         class_unit_id: Int64?,
         class_level_id: Int?,
-        school_id: Int64? = nil
+        school_id: Int64? = nil,
+        class_uid: String? = nil,
+        school: StudentSchool? = nil
     ) {
         self.id = id
         self.first_name = first_name
@@ -32,6 +48,12 @@ struct Student: Decodable, Identifiable {
         self.class_unit_id = class_unit_id
         self.class_level_id = class_level_id
         self.school_id = school_id
+        self.class_uid = class_uid
+        self.school = school
+        self.grade_book_number = nil
+        self.grade_book_date = nil
+        self.profession_specialty_name = nil
+        self.profession_specialty_code = nil
     }
 }
 struct ProfileResponse: Decodable { let profile: Student?; let children: [Student]? }
@@ -280,9 +302,18 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
 
     func refreshAccessToken() async throws -> String {
+        let activeRegion = region
         let task: Task<String, Error>
         if let existing = refreshTask { task = existing }
-        else { task = Task { try await auth.refresh() }; refreshTask = task }
+        else {
+            task = Task {
+                if activeRegion.isGosuslugiProvider {
+                    return try await gosuslugiAuth.refreshSession()
+                }
+                return try await auth.refresh(region: activeRegion)
+            }
+            refreshTask = task
+        }
         do {
             let newToken = try await task.value
             refreshTask = nil
@@ -444,6 +475,17 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         if activeRegion.isCollege && !absolutePath.contains("/acl/") && !absolutePath.hasPrefix("/api/family/web/") {
             req.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId")
         }
+        if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") {
+            req.setValue(token, forHTTPHeaderField: "Auth-Token")
+            req.setValue("MOBILE", forHTTPHeaderField: "Partner-Source-Id")
+        }
+        if absolutePath.hasPrefix("/api/family/web/") {
+            req.setValue(token, forHTTPHeaderField: "Auth-Token")
+            req.setValue("familyweb", forHTTPHeaderField: "x-mes-subsystem")
+        }
+        if absolutePath.hasPrefix("/api/portfolio/") {
+            req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie")
+        }
         let studentQuery = queryItems.first(where: { $0.name == "student_id" })?.value ?? ""
         let rowDigits = profileID + studentQuery
         let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
@@ -455,6 +497,9 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             let newToken = try await refreshAccessToken()
             guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
             req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
+            if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") || absolutePath.hasPrefix("/api/family/web/") {
+                req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
+            }
             (data, response) = try await readSession.data(for: req)
         }
         guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
@@ -819,6 +864,8 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var diary: Diary
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @State private var selectedTab = 0
     @State private var showManualToken = false
     @State private var manualToken = ""
     @State private var customRegionURL = ""
@@ -830,7 +877,7 @@ struct ContentView: View {
             } else {
                 mainTabView
             }
-        }.tint(.indigo)
+        }.tint((ExpressiveAccent(rawValue: accentRaw) ?? .indigo).primaryColor)
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 diary.followPhoneDay()
@@ -912,9 +959,13 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var mainTabView: some View {
-                TabView {
-                    NavigationStack { WeeklyScheduleView() }.tabItem { Label("Расписание", systemImage: "calendar") }
-                    NavigationStack { HomeworkListView() }.tabItem { Label("Задания", systemImage: "checklist") }
+                TabView(selection: $selectedTab) {
+                    NavigationStack { DashboardView(selectedTab: $selectedTab) }
+                        .tabItem { Label("Главная", systemImage: "house.fill") }.tag(0)
+                    NavigationStack { WeeklyScheduleView() }
+                        .tabItem { Label("Уроки", systemImage: "calendar") }.tag(1)
+                    NavigationStack { HomeworkListView() }
+                        .tabItem { Label("Задания", systemImage: "checklist") }.tag(2)
                     NavigationStack {
                         List {
                             if !diary.studyPeriods.isEmpty {
@@ -944,8 +995,8 @@ struct ContentView: View {
                                                         .font(.caption.bold())
                                                         .padding(.horizontal, 7)
                                                         .padding(.vertical, 2)
-                                                        .background(Color.indigo.opacity(0.14), in: Capsule())
-                                                        .foregroundStyle(.indigo)
+                                                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                                        .foregroundStyle(Color.accentColor)
                                                 }
                                                 Text(scoped.averageText).foregroundStyle(.secondary).monospacedDigit()
                                             }
@@ -965,8 +1016,8 @@ struct ContentView: View {
                                     Text("Оценок за выбранный период нет.").foregroundStyle(.secondary)
                                 }
                                 ForEach(recentMarks) { mark in
-                                    HStack {
-                                        Text(mark.value ?? "—").font(.title2.bold()).foregroundStyle(.indigo).frame(width: 40)
+                                    HStack(spacing: 12) {
+                                        ExpressiveMarkPlaque(value: mark.value, weight: mark.weight)
                                         VStack(alignment: .leading) {
                                             Text(mark.subject_name ?? "Предмет")
                                             Text([mark.date.map(readableDate), mark.control_form_name].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
@@ -975,7 +1026,7 @@ struct ContentView: View {
                                 }
                             }
                         }.navigationTitle("Оценки").refreshable { await diary.refresh() }
-                    }.tabItem { Label("Оценки", systemImage: "star") }
+                    }.tabItem { Label("Оценки", systemImage: "star.fill") }.tag(3)
                     NavigationStack {
                         Form {
                             Section("Учёба и экзамены") {
@@ -1008,7 +1059,7 @@ struct ContentView: View {
                                 Button("Выйти", role: .destructive) { diary.logout() }
                             }
                         }.navigationTitle("Профиль")
-                    }.tabItem { Label("Профиль", systemImage: "person") }
+                    }.tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
                 }.task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
     }

@@ -288,10 +288,17 @@ extension Diary {
 
     func downloadCollegeAttestationPdf() async throws -> URL {
         guard let student else { throw AuthError.invalidResponse }
+        var queryItems = [URLQueryItem(name: "student_id", value: String(student.id))]
+        if let guid = student.contingent_guid, !guid.isEmpty {
+            queryItems.append(URLQueryItem(name: "person_id", value: guid))
+        }
+        if let schoolId = student.effectiveSchoolID, schoolId > 0 {
+            queryItems.append(URLQueryItem(name: "school_id", value: String(schoolId)))
+        }
         let (data, _) = try await requestData(
             "attestation/file",
             method: "GET",
-            queryItems: [URLQueryItem(name: "student_id", value: String(student.id))]
+            queryItems: queryItems
         )
         let dir = FileManager.default.temporaryDirectory
         let fileURL = dir.appendingPathComponent("attestation_\(student.id).pdf")

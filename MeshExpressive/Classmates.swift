@@ -204,7 +204,7 @@ struct ClassmatesView: View {
     @State private var selectedPerson: PersonSearchItemDTO?
 
     private var classUnitIdString: String? {
-        diary.student?.class_unit_id.map(String.init)
+        diary.student?.effectiveClassUID
     }
 
     var body: some View {

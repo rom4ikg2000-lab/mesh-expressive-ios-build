@@ -482,9 +482,9 @@ struct GiftsView: View {
 
     private var leadersView: some View {
         List {
-            if diary.student?.class_unit_id == nil {
+            if diary.student?.effectiveClassUID == nil {
                 Section {
-                    Text("class_unit_id отсутствует в профиле — рейтинг класса недоступен.")
+                    Text("Идентификатор класса отсутствует в профиле — рейтинг класса недоступен.")
                         .foregroundStyle(.secondary)
                 }
             } else if leadersLoading && leaders.isEmpty {
@@ -615,12 +615,12 @@ struct GiftsView: View {
     }
 
     private func loadLeaders() async {
-        guard let classUnitId = diary.student?.class_unit_id else { return }
+        guard let classUid = diary.student?.effectiveClassUID else { return }
         leadersLoading = true
         leadersError = nil
         defer { leadersLoading = false }
         do {
-            let response = try await diary.fetchPersonsRating(classUid: String(classUnitId))
+            let response = try await diary.fetchPersonsRating(classUid: classUid)
             leaders = response.entries.sorted {
                 ($0.resolvedPlace ?? Int.max) < ($1.resolvedPlace ?? Int.max)
             }
@@ -780,8 +780,8 @@ struct GiftSendView: View {
 
                 switch sourceMode {
                 case .classmates:
-                    if diary.student?.class_unit_id == nil {
-                        Text("class_unit_id отсутствует в профиле.")
+                    if diary.student?.effectiveClassUID == nil {
+                        Text("Идентификатор класса отсутствует в профиле.")
                             .foregroundStyle(.secondary)
                     } else if classmates.isEmpty {
                         Text(loadingOptions ? "Загрузка одноклассников..." : "Одноклассники не найдены.")
@@ -797,8 +797,8 @@ struct GiftSendView: View {
                     }
 
                 case .schoolClasses:
-                    if diary.student?.school_id == nil {
-                        Text("school_id отсутствует в профиле.")
+                    if diary.student?.effectiveSchoolID == nil {
+                        Text("Идентификатор школы отсутствует в профиле.")
                             .foregroundStyle(.secondary)
                     } else if schoolClasses.isEmpty {
                         Text(loadingOptions ? "Загрузка классов школы..." : "Классы не найдены.")
@@ -959,12 +959,12 @@ struct GiftSendView: View {
         loadingOptions = true
         defer { loadingOptions = false }
 
-        let classUid = diary.student?.class_unit_id
-        let schoolId = diary.student?.school_id
+        let classUid = diary.student?.effectiveClassUID
+        let schoolId = diary.student?.effectiveSchoolID
         async let showcaseTask: [RewardItemDTO]? = try? diary.fetchGiftsShowcase()
         async let classmatesTask: [PersonSearchItemDTO]? = {
             guard let classUid else { return nil }
-            return try? await diary.fetchClassmates(classUid: String(classUid))
+            return try? await diary.fetchClassmates(classUid: classUid)
         }()
         async let classesTask: [SchoolClassSearchItemDTO]? = {
             guard let schoolId else { return nil }

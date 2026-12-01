@@ -202,4 +202,27 @@ final class FeatureSuiteTests: XCTestCase {
             }
         }
     }
+
+    func testStudentDecodesClassUidAndNestedSchoolForBackendCalls() throws {
+        let json = """
+        {
+          "id": 1001,
+          "first_name": "Мария",
+          "last_name": "Иванова",
+          "class_name": "10А",
+          "class_uid": "class-uuid-1234",
+          "class_unit_id": 555,
+          "school": {
+            "id": 77,
+            "global_school_id": 888999,
+            "name": "Школа № 1",
+            "short_name": "Шк. 1"
+          }
+        }
+        """
+        let student = try JSONDecoder().decode(Student.self, from: Data(json.utf8))
+        XCTAssertEqual(student.effectiveClassUID, "class-uuid-1234")
+        XCTAssertEqual(student.effectiveSchoolID, 888999)
+        XCTAssertEqual(student.school?.short_name, "Шк. 1")
+    }
 }
