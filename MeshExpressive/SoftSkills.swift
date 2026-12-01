@@ -383,7 +383,7 @@ extension Diary {
         }
 
         let studentSurvey: SoftSkillsStudentSurveyResponseDTO?
-        if orgId > 0, let (studentData, _) = try? await requestData(
+        if let (studentData, _) = try? await requestData(
             "/api/soft_skills/v1/survey/studentSurvey",
             queryItems: surveyQuery,
             headers: headers
