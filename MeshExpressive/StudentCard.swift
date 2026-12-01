@@ -153,6 +153,7 @@ struct StudentCardView: View {
                 collegeContent
             }
         }
+        .expressiveListStyle()
         .navigationTitle("Студенческий билет")
         .task(id: "\(diary.region.id)/\(diary.student?.id ?? 0)/\(diary.currentSessionGeneration)") {
             guard diary.region.isCollege else { return }

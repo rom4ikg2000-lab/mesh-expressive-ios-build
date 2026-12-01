@@ -129,7 +129,7 @@ struct GradeSimulationView: View {
                 }
             }
             Button("Сбросить сценарий") { scenario = GradeScenario() }
-        }.navigationTitle("Калькулятор")
+        }.expressiveListStyle().navigationTitle("Калькулятор")
         .task(id: diary.student?.id) {
             schoolThresholds = nil
             guard let id = diary.student?.id else { return }

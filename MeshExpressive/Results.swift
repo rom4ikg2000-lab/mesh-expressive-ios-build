@@ -83,7 +83,7 @@ struct ResultsView: View {
                     }.id("\(guid)/\(revision)")
                 }
             } else { Text("В профиле отсутствует идентификатор ученика.").foregroundStyle(.secondary) }
-        }.navigationTitle("Результаты").refreshable { revision = UUID() }
+        }.expressiveListStyle().navigationTitle("Результаты").refreshable { revision = UUID() }
     }
 }
 
@@ -110,7 +110,7 @@ private struct ExamDetail: View {
                 }
                 if let url = webLink(details.url) { Link("Открыть протокол", destination: url) }
             }
-        }.navigationTitle(exam.name ?? "Экзамен")
+        }.expressiveListStyle().navigationTitle(exam.name ?? "Экзамен")
     }
 }
 
@@ -122,7 +122,7 @@ private struct DiagnosticDetail: View {
             scope("Класс", test.ratingClass)
             scope("Школа", test.ratingSchool)
             scope("Регион", test.ratingRegion)
-        }.navigationTitle(test.subject ?? "Диагностика")
+        }.expressiveListStyle().navigationTitle(test.subject ?? "Диагностика")
     }
     @ViewBuilder private func scope(_ title: String, _ value: Diagnostic.Scope?) -> some View {
         if let value {

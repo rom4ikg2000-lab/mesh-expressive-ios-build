@@ -15,13 +15,25 @@ struct GameWork: Decodable, Identifiable {
 }
 
 extension Diary {
-    private func worksURL() throws -> URL {
-        guard let gameID else { throw AuthError.invalidResponse }
-        return URL(string: "https://school.mos.ru/api/gamification/v1/profiles/\(gameID)/works")!
+    private func ensureGameID() async throws -> Int64 {
+        if let id = gameProfile?.id, id > 0 { return id }
+        if let guid = student?.personID ?? userGUID, !guid.isEmpty {
+            let profile: GameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid])
+            gameProfile = profile
+            if let id = profile.id, id > 0 { return id }
+        }
+        guard let id = gameID else { throw AuthError.invalidResponse }
+        return id
+    }
+
+    private func worksURL() async throws -> URL {
+        let id = try await ensureGameID()
+        let baseURL = region.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: "\(baseURL)/api/gamification/v1/profiles/\(id)/works")!
     }
 
     func works(group: WorkGroup) async throws -> [GameWork] {
-        let url = try worksURL().appendingPathComponent("search")
+        let url = try await worksURL().appendingPathComponent("search")
         let owner = student?.id
         var filters: [String: Any] = ["states": [group.rawValue], "workTypeIds": [0]]
         if let level = student?.class_level_id, level > 0 { filters["parallelIds"] = [level] }
@@ -47,7 +59,7 @@ extension Diary {
               work.id.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
             throw AuthError.invalidResponse
         }
-        let url = try worksURL().appendingPathComponent(work.id).appendingPathComponent("points")
+        let url = try await worksURL().appendingPathComponent(work.id).appendingPathComponent("points")
         _ = try await schoolData(url, method: "PATCH")
     }
 }
@@ -116,7 +128,7 @@ struct GameWorksView: View {
                     .disabled(activeWork != nil)
                 }
             }.id("\(diary.student?.id ?? 0)/\(group.rawValue)/\(revision)")
-        }.navigationTitle("Задания за звёзды")
+        }.expressiveListStyle().navigationTitle("Задания за звёзды")
         .refreshable { revision = UUID() }
         .alert("Задания за звёзды", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("Закрыть") { message = nil }

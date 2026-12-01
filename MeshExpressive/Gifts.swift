@@ -125,10 +125,14 @@ extension Diary {
 
     func fetchGiftsShowcase() async throws -> [RewardItemDTO] {
         let payload: [String: Any] = [
-            "filters": [:],
             "pagination": [
                 "pageNumber": 1,
-                "pageSize": 100
+                "pageSize": 50
+            ],
+            "filters": [
+                "rewardTypes": ["GIFT"],
+                "statuses": ["ACTIVE"],
+                "isEmptyHidden": true
             ]
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
@@ -150,20 +154,24 @@ extension Diary {
         from: String? = nil,
         to: String? = nil
     ) async throws -> [ProfileRewardItemDTO] {
-        var filters: [String: Any] = [:]
-        if let from, !from.isEmpty { filters["from"] = from }
-        if let to, !to.isEmpty { filters["to"] = to }
+        var queryItems: [URLQueryItem] = []
+        if let from, !from.isEmpty { queryItems.append(URLQueryItem(name: "from", value: from)) }
+        if let to, !to.isEmpty { queryItems.append(URLQueryItem(name: "to", value: to)) }
         let payload: [String: Any] = [
-            "filters": filters,
             "pagination": [
                 "pageNumber": 1,
-                "pageSize": 100
+                "pageSize": 50
+            ],
+            "sorting": [
+                "orderBy": "purchasedAt",
+                "direction": "DESC"
             ]
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
         let (data, _) = try await requestData(
             "/api/gamification/v1/profiles/\(profileId)/rewards",
             method: "POST",
+            queryItems: queryItems,
             body: body
         )
         let decoder = JSONDecoder()
@@ -214,14 +222,12 @@ extension Diary {
         comment: String?,
         isAnonymous: Bool
     ) async throws {
-        var payload: [String: Any] = [
-            "recipientProfileId": recipientProfileId,
-            "sendingMode": isAnonymous ? "PRIVATE" : "PUBLIC"
+        let trimmed = String((comment?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").prefix(150))
+        let payload: [String: Any] = [
+            "recipientProfileIds": [recipientProfileId],
+            "sendingMode": isAnonymous ? "PRIVATE" : "PUBLIC",
+            "comment": trimmed
         ]
-        let trimmed = comment?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmed.isEmpty {
-            payload["comment"] = String(trimmed.prefix(150))
-        }
         let body = try JSONSerialization.data(withJSONObject: payload)
         _ = try await requestData(
             "/api/gamification/v1/profiles/\(senderProfileId)/rewards/\(rewardId)",
@@ -291,6 +297,7 @@ struct GiftsView: View {
                 leadersView
             }
         }
+        .expressiveListStyle()
         .navigationTitle("Подарки")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -946,6 +953,7 @@ struct GiftSendView: View {
                 .disabled(sending || validationError != nil)
             }
         }
+        .expressiveListStyle()
         .navigationTitle("Отправка подарка")
         .task {
             if selectedRecipient == nil { selectedRecipient = preselectedRecipient }

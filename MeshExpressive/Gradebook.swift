@@ -379,6 +379,7 @@ struct GradebookView: View {
                 contentView
             }
         }
+        .expressiveListStyle()
         .navigationTitle("Зачётная книжка")
         .toolbar {
             if diary.region.isCollege {

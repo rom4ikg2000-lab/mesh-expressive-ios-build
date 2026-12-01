@@ -523,6 +523,7 @@ struct SoftSkillsView: View {
                 contentView
             }
         }
+        .expressiveListStyle()
         .navigationTitle("Гибкие навыки")
         .task(id: diary.student?.id) {
             await loadInitial()
@@ -969,6 +970,7 @@ private struct SelfEvaluationSheet: View {
                     }
                 }
             }
+            .expressiveListStyle()
             .navigationTitle(existingSurvey?.resolvedSurveyID != nil ? "Редактировать самооценку" : "Самооценка")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

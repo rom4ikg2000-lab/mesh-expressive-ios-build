@@ -107,35 +107,55 @@ private struct PlannerProblem: View {
 
 struct WeeklyScheduleView: View {
     @EnvironmentObject var diary: Diary
+    @Environment(\.colorScheme) private var colorScheme
     @State private var mode = PlannerMode.day
     @State private var showVacations = false
 
+    private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
+
     var body: some View {
-        List {
+        VStack(spacing: 0) {
             WeekHeader(day: $diary.selectedDay, mode: $mode)
-                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-            VacationsBannerRow(showSheet: $showVacations)
-            if diary.weekRequest == nil || diary.loadedSchedule != diary.weekRequest {
-                if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
-                else { ProgressView("Загрузка расписания") }
-            } else if let error = diary.scheduleError {
-                PlannerProblem(message: "Расписание не загрузилось. \(error)", retry: diary.refreshWeek)
-            } else {
-                let dates = mode == .day ? [diary.selectedDay] : SchoolWeek(containing: diary.selectedDay).days
-                ForEach(dates, id: \.self) { date in
-                    let key = SchoolWeek.key(date)
-                    let lessons = diary.lessons.filter { $0.dayKey == key }
-                    Section {
-                        if lessons.isEmpty { Text("Занятий нет").foregroundStyle(.secondary) }
-                        ForEach(Array(lessons.enumerated()), id: \.offset) { index, lesson in
-                            NavigationLink { LessonView(lesson: lesson) } label: { ScheduleCard(lesson: lesson, number: index + 1) }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(palette.surfaceContainerLow)
+            List {
+                VacationsBannerRow(showSheet: $showVacations)
+                if diary.weekRequest == nil || diary.loadedSchedule != diary.weekRequest {
+                    if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
+                    else { ProgressView("Загрузка расписания") }
+                } else if let error = diary.scheduleError {
+                    PlannerProblem(message: "Расписание не загрузилось. \(error)", retry: diary.refreshWeek)
+                } else {
+                    let dates = mode == .day ? [diary.selectedDay] : SchoolWeek(containing: diary.selectedDay).days
+                    ForEach(dates, id: \.self) { date in
+                        let key = SchoolWeek.key(date)
+                        let lessons = diary.lessons.filter { $0.dayKey == key }
+                        Section {
+                            if lessons.isEmpty {
+                                ExpressiveEmptyState(
+                                    icon: "calendar.badge.clock",
+                                    title: "Занятий нет",
+                                    subtitle: "Свободный день без уроков"
+                                )
+                                .listRowBackground(Color.clear)
+                            }
+                            ForEach(Array(lessons.enumerated()), id: \.offset) { index, lesson in
+                                NavigationLink { LessonView(lesson: lesson) } label: { ScheduleCard(lesson: lesson, number: index + 1) }
+                                    .listRowBackground(palette.surfaceContainerLow)
+                            }
+                        } header: {
+                            Text(dayCaption(date, pattern: "EEEE, d MMMM").capitalized).textCase(nil)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.onSurfaceVariant)
                         }
-                    } header: {
-                        Text(dayCaption(date, pattern: "EEEE, d MMMM").capitalized).textCase(nil)
                     }
                 }
             }
-        }.listStyle(.insetGrouped)
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+        }
+        .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Расписание")
         .refreshable { await diary.refreshWeek() }
         .task(id: diary.student?.id) { await diary.refreshVacations() }
@@ -144,26 +164,33 @@ struct WeeklyScheduleView: View {
 }
 
 private struct ScheduleCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     let lesson: Lesson
     let number: Int
+    private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
     var body: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 2).fill(lesson.cancelled ? Color.secondary : Color.indigo)
-                .frame(width: 4)
+            Text("\(number)")
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(lesson.cancelled ? palette.onSurfaceVariant : .white)
+                .frame(width: 28, height: 28)
+                .background(lesson.cancelled ? palette.surfaceContainerHigh : palette.primary, in: ExpressiveShapes.segment)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text("\(number) урок").fontWeight(.semibold)
-                    Text([lesson.begin_time, lesson.end_time].compactMap { $0 }.joined(separator: " – "))
-                        .monospacedDigit()
-                }.font(.subheadline).foregroundStyle(.secondary)
+                if let begin = lesson.begin_time {
+                    Text([begin, lesson.end_time].compactMap { $0 }.joined(separator: " – "))
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(palette.onSurfaceVariant)
+                }
                 Text(lesson.subject_name ?? "Занятие").font(.headline)
                     .strikethrough(lesson.cancelled).fixedSize(horizontal: false, vertical: true)
-                if let teacher = lesson.teacherName, !teacher.isEmpty { Text(teacher).font(.subheadline) }
+                if let teacher = lesson.teacherName, !teacher.isEmpty {
+                    Text(teacher).font(.subheadline).foregroundStyle(palette.onSurfaceVariant)
+                }
                 HStack(spacing: 12) {
                     if let room = lesson.room_name, !room.isEmpty { Label(room, systemImage: "door.left.hand.closed") }
                     if let count = lesson.homeworkCount, count > 0 { Label("ДЗ · \(count)", systemImage: "book") }
                     if lesson.cancelled { Text("Отменено").foregroundStyle(.red) }
-                }.font(.caption).foregroundStyle(.secondary)
+                }.font(.caption).foregroundStyle(palette.onSurfaceVariant)
             }.padding(.vertical, 5)
         }
     }
@@ -175,32 +202,45 @@ private enum HomeworkFilter: String, CaseIterable {
 
 struct HomeworkListView: View {
     @EnvironmentObject var diary: Diary
+    @Environment(\.colorScheme) private var colorScheme
     @State private var mode = PlannerMode.week
     @State private var filter = HomeworkFilter.all
 
+    private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
+
     var body: some View {
-        List {
+        VStack(spacing: 0) {
             WeekHeader(day: $diary.selectedDay, mode: $mode)
-                .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-            HStack {
-                Picker("Фильтр", selection: $filter) {
-                    ForEach(HomeworkFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden()
-                Spacer()
-                Button("На завтра") {
-                    diary.selectedDay = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
-                    mode = .day
-                }.buttonStyle(.borderless)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(palette.surfaceContainerLow)
+            List {
+                HStack {
+                    Picker("Фильтр", selection: $filter) {
+                        ForEach(HomeworkFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden()
+                    Spacer()
+                    Button("На завтра") {
+                        diary.selectedDay = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+                        mode = .day
+                    }.buttonStyle(ExpressiveBounceButtonStyle())
+                }
+                .listRowBackground(palette.surfaceContainerLow)
+                if diary.weekRequest == nil || diary.loadedHomework != diary.weekRequest {
+                    if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
+                    else { ProgressView("Загрузка заданий") }
+                } else if let error = diary.homeworkListError {
+                    PlannerProblem(message: "Задания не загрузились. \(error)", retry: diary.refreshWeek)
+                } else {
+                    homeworkSections
+                }
             }
-            if diary.weekRequest == nil || diary.loadedHomework != diary.weekRequest {
-                if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
-                else { ProgressView("Загрузка заданий") }
-            } else if let error = diary.homeworkListError {
-                PlannerProblem(message: "Задания не загрузились. \(error)", retry: diary.refreshWeek)
-            } else {
-                homeworkSections
-            }
-        }.navigationTitle("Задания").refreshable { await diary.refreshWeek() }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+        }
+        .background(palette.surface.ignoresSafeArea())
+        .navigationTitle("Задания")
+        .refreshable { await diary.refreshWeek() }
     }
 
     @ViewBuilder private var homeworkSections: some View {

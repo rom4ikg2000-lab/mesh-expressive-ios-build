@@ -258,6 +258,7 @@ struct VacationsSheetView: View {
                     }
                 }
             }
+            .expressiveListStyle()
             .navigationTitle("Каникулы")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

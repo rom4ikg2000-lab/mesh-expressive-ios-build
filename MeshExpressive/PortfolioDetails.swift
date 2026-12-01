@@ -314,6 +314,7 @@ struct PortfolioDetailView: View {
                 }
             }
         }
+        .expressiveListStyle()
         .navigationTitle(detail?.name ?? item.name ?? kind.sectionLabel)
         .task(id: "\(diary.student?.id ?? 0)/\(kind.rawValue)/\(item.id)") { await load() }
         .refreshable { await load() }

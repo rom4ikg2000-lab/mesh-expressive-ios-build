@@ -117,11 +117,11 @@ extension Diary {
     func fetchClassmates(classUid: String) async throws -> [PersonSearchItemDTO] {
         let payload: [String: Any] = [
             "filters": [
-                "classUids": [classUid]
+                "classUid": classUid
             ],
-            "pagination": [
-                "pageNumber": 1,
-                "pageSize": 100
+            "sorting": [
+                "orderBy": "firstName",
+                "direction": "ASC"
             ]
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
@@ -141,11 +141,7 @@ extension Diary {
     func fetchSchoolClasses(organizationId: Int64) async throws -> [SchoolClassSearchItemDTO] {
         let payload: [String: Any] = [
             "filters": [
-                "organizationIds": [organizationId]
-            ],
-            "pagination": [
-                "pageNumber": 1,
-                "pageSize": 200
+                "organizationId": organizationId
             ]
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
@@ -163,13 +159,28 @@ extension Diary {
     }
 
     func fetchPersonsRating(classUid: String) async throws -> PersonsRatingResponseDTO {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let now = Date()
+        let cal = Calendar(identifier: .gregorian)
+        let year = cal.component(.year, from: now)
+        let month = cal.component(.month, from: now)
+        let startYear = month >= 9 ? year : year - 1
+        let startDate = cal.date(from: DateComponents(year: startYear, month: 9, day: 1)) ?? now
         let payload: [String: Any] = [
             "filters": [
-                "classUids": [classUid]
+                "classUid": classUid,
+                "startedAt": formatter.string(from: startDate),
+                "endedAt": formatter.string(from: now)
             ],
             "pagination": [
                 "pageNumber": 1,
-                "pageSize": 100
+                "pageSize": 999
+            ],
+            "sorting": [
+                "orderBy": "rating",
+                "direction": "ASC"
             ]
         ]
         let body = try JSONSerialization.data(withJSONObject: payload)
@@ -215,6 +226,7 @@ struct ClassmatesView: View {
                 missingClassUnitView
             }
         }
+        .expressiveListStyle()
         .navigationTitle("Одноклассники")
         .sheet(item: $selectedPerson) { person in
             NavigationStack {
@@ -430,6 +442,7 @@ private struct ClassmateDetailSheet: View {
                 .disabled(person.isReceiveRewardsAllowed == false)
             }
         }
+        .expressiveListStyle()
         .navigationTitle(person.shortDisplayName.isEmpty ? "Одноклассник" : person.shortDisplayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

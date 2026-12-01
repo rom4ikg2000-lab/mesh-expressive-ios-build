@@ -85,7 +85,7 @@ struct RankView: View {
                     }
                 }
             }.id("\(day.timeIntervalSince1970)/\(subjectID ?? 0)/\(diary.student?.id ?? 0)/\(refresh)")
-        }.navigationTitle("Рейтинг класса").refreshable { refresh = UUID() }
+        }.expressiveListStyle().navigationTitle("Рейтинг класса").refreshable { refresh = UUID() }
     }
 
     private func place(_ item: ClassRank) -> Int? {

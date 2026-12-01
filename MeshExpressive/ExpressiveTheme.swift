@@ -70,6 +70,19 @@ struct ExpressivePalette {
         if scheme == .dark { return amoledDark ? Color(hex: 0x1A1A1A) : Color(hex: 0x2B2930) }
         return Color(hex: 0xECE6F0)
     }
+    var onSurfaceVariant: Color { .secondary }
+
+    init(accent: ExpressiveAccent, scheme: ColorScheme, amoledDark: Bool) {
+        self.accent = accent
+        self.scheme = scheme
+        self.amoledDark = amoledDark
+    }
+
+    init(colorScheme: ColorScheme) {
+        let raw = UserDefaults.standard.string(forKey: "expressive_accent") ?? ExpressiveAccent.indigo.rawValue
+        let amoled = UserDefaults.standard.bool(forKey: "amoled_dark")
+        self.init(accent: ExpressiveAccent(rawValue: raw) ?? .indigo, scheme: colorScheme, amoledDark: amoled)
+    }
 
     static func markColors(for value: String?, scheme: ColorScheme) -> (fg: Color, bg: Color) {
         let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -209,5 +222,26 @@ struct ExpressiveEmptyState: View {
         .frame(maxWidth: .infinity)
         .padding(24)
         .background(palette.surfaceContainerLow, in: ExpressiveShapes.card)
+    }
+}
+
+struct ExpressiveListModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @AppStorage("amoled_dark") private var amoledDark = false
+
+    func body(content: Content) -> some View {
+        let palette = ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: scheme, amoledDark: amoledDark)
+        content
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(palette.surface.ignoresSafeArea())
+            .tint(palette.primary)
+    }
+}
+
+extension View {
+    func expressiveListStyle() -> some View {
+        modifier(ExpressiveListModifier())
     }
 }

@@ -383,6 +383,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .expressiveListStyle()
         .navigationTitle("Настройки")
         .task { authStatus = await NotificationCenterHelper.currentAuthorizationStatus() }
         .onChange(of: prefs) { newValue in

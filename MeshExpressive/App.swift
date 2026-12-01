@@ -377,6 +377,65 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             try data.write(to: cacheURL(url), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch { /* A cache failure must not affect a successful server request. */ }
     }
+    private func requiresAuthToken(for absolutePath: String) -> Bool {
+        absolutePath.contains("/acl/")
+            || absolutePath.hasPrefix("/api/family/web/")
+            || absolutePath.hasPrefix("/api/family/materials/")
+            || absolutePath.hasPrefix("/api/ej/")
+            || absolutePath.hasPrefix("/api/profeducation/partners/")
+            || absolutePath.hasPrefix("/api/avatarmanagement/")
+    }
+
+    private func configureHeaders(
+        for req: inout URLRequest,
+        absolutePath: String,
+        region activeRegion: RegionConfig,
+        token: String,
+        studentIdQuery: String?,
+        hasBody: Bool
+    ) {
+        let isFamilyMobilePath = absolutePath.hasPrefix("/api/family/mobile/")
+            || absolutePath.hasPrefix("/api/profeducation/family/mobile/")
+        let isMoscowRegion = activeRegion.region == .moscow
+
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
+        req.setValue(activeRegion.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
+        req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if hasBody || isFamilyMobilePath {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+
+        if activeRegion.isCollege && !absolutePath.contains("/acl/") && !absolutePath.hasPrefix("/api/family/web/") {
+            req.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId")
+        } else if isMoscowRegion && !activeRegion.isCollege && isFamilyMobilePath {
+            req.setValue("1", forHTTPHeaderField: "X-Mes-RoleId")
+        }
+
+        if requiresAuthToken(for: absolutePath) {
+            req.setValue(token, forHTTPHeaderField: "Auth-Token")
+            if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/partners/") {
+                req.setValue("MOBILE", forHTTPHeaderField: "Partner-Source-Id")
+            }
+        }
+        if absolutePath.hasPrefix("/api/family/web/") {
+            req.setValue("familyweb", forHTTPHeaderField: "x-mes-subsystem")
+        }
+        if absolutePath.hasPrefix("/api/eventcalendar/") || absolutePath.hasPrefix("/api/profeducation/eventcalendar/") {
+            req.setValue("student", forHTTPHeaderField: "x-mes-role")
+        }
+        if absolutePath.hasPrefix("/api/portfolio/") {
+            req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie")
+        }
+        if isFamilyMobilePath {
+            let rowDigits = profileID + (studentIdQuery ?? "")
+            let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
+            req.setValue(profileID == "0" && (studentIdQuery ?? "").isEmpty ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
+        }
+    }
+
     func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
         let session = sessionGeneration
@@ -387,31 +446,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components.url else { throw AuthError.invalidResponse }
         var req = URLRequest(url: url)
-        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        req.setValue(activeRegion.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
-        req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("ru", forHTTPHeaderField: "Accept-Language")
-        if activeRegion.isCollege && !absolutePath.contains("/acl/") && !absolutePath.hasPrefix("/api/family/web/") {
-            req.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId")
-        }
-        if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") {
-            req.setValue(token, forHTTPHeaderField: "Auth-Token")
-            req.setValue("MOBILE", forHTTPHeaderField: "Partner-Source-Id")
-        }
-        if absolutePath.hasPrefix("/api/family/web/") {
-            req.setValue(token, forHTTPHeaderField: "Auth-Token")
-            req.setValue("familyweb", forHTTPHeaderField: "x-mes-subsystem")
-        }
-        if absolutePath.hasPrefix("/api/eventcalendar/") || absolutePath.hasPrefix("/api/profeducation/eventcalendar/") {
-            req.setValue("student", forHTTPHeaderField: "x-mes-role")
-        }
-        if absolutePath.hasPrefix("/api/portfolio/") { req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie") }
-        let rowDigits = profileID + (query["student_id"] ?? "")
-        let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
-        req.setValue(profileID == "0" && query["student_id"] == nil ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
+        configureHeaders(for: &req, absolutePath: absolutePath, region: activeRegion, token: token, studentIdQuery: query["student_id"], hasBody: false)
         var data: Data
         var response: URLResponse
         do { (data, response) = try await readSession.data(for: req) }
@@ -433,7 +468,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
                 guard session == sessionGeneration else { throw CancellationError() }
                 refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
-                if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") || absolutePath.hasPrefix("/api/family/web/") {
+                if requiresAuthToken(for: absolutePath) {
                     req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
                 }
                 (data, response) = try await readSession.data(for: req)
@@ -465,31 +500,8 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.httpBody = body
-        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        req.setValue(activeRegion.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
-        req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if body != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        req.setValue("ru", forHTTPHeaderField: "Accept-Language")
-        if activeRegion.isCollege && !absolutePath.contains("/acl/") && !absolutePath.hasPrefix("/api/family/web/") {
-            req.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId")
-        }
-        if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") {
-            req.setValue(token, forHTTPHeaderField: "Auth-Token")
-            req.setValue("MOBILE", forHTTPHeaderField: "Partner-Source-Id")
-        }
-        if absolutePath.hasPrefix("/api/family/web/") {
-            req.setValue(token, forHTTPHeaderField: "Auth-Token")
-            req.setValue("familyweb", forHTTPHeaderField: "x-mes-subsystem")
-        }
-        if absolutePath.hasPrefix("/api/portfolio/") {
-            req.setValue("aupd_current_role=4:2", forHTTPHeaderField: "Cookie")
-        }
-        let studentQuery = queryItems.first(where: { $0.name == "student_id" })?.value ?? ""
-        let rowDigits = profileID + studentQuery
-        let rowLimit = rowDigits.compactMap { $0.wholeNumberValue }.reduce(0, +)
-        req.setValue(profileID == "0" && studentQuery.isEmpty ? "" : String(rowLimit), forHTTPHeaderField: "x-row-limit")
+        let studentQuery = queryItems.first(where: { $0.name == "student_id" })?.value
+        configureHeaders(for: &req, absolutePath: absolutePath, region: activeRegion, token: token, studentIdQuery: studentQuery, hasBody: body != nil)
         headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
 
         var (data, response) = try await readSession.data(for: req)
@@ -497,7 +509,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             let newToken = try await refreshAccessToken()
             guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
             req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
-            if absolutePath.contains("/acl/") || absolutePath.hasPrefix("/api/ej/") || absolutePath.hasPrefix("/api/profeducation/") || absolutePath.hasPrefix("/api/family/web/") {
+            if requiresAuthToken(for: absolutePath) {
                 req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
             }
             (data, response) = try await readSession.data(for: req)
@@ -1025,7 +1037,7 @@ struct ContentView: View {
                                     }
                                 }
                             }
-                        }.navigationTitle("Оценки").refreshable { await diary.refresh() }
+                        }.expressiveListStyle().navigationTitle("Оценки").refreshable { await diary.refresh() }
                     }.tabItem { Label("Оценки", systemImage: "star.fill") }.tag(3)
                     NavigationStack {
                         Form {
@@ -1058,7 +1070,7 @@ struct ContentView: View {
                                 Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
                                 Button("Выйти", role: .destructive) { diary.logout() }
                             }
-                        }.navigationTitle("Профиль")
+                        }.expressiveListStyle().navigationTitle("Профиль")
                     }.tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
                 }.task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
@@ -1096,7 +1108,7 @@ struct LessonView: View {
                 if let homeworks = detail.lesson_homeworks, !homeworks.isEmpty { Section("Задания") { ForEach(Array(homeworks.enumerated()), id: \.offset) { _, item in VStack(alignment: .leading) { Text(item.homework ?? "Задание"); if item.is_done == true { Text("Выполнено").font(.caption).foregroundStyle(.secondary) }; materialLinks(item.additional_materials ?? []) } } } }
                 if let materials = detail.details?.additional_materials, !materials.isEmpty { Section("Материалы") { materialLinks(materials) } }
             } else if error == nil { ProgressView() }
-        }.navigationTitle(lesson.subject_name ?? "Урок").task { do { detail = try await diary.loadLesson(lesson) } catch { self.error = error.localizedDescription } }
+        }.expressiveListStyle().navigationTitle(lesson.subject_name ?? "Урок").task { do { detail = try await diary.loadLesson(lesson) } catch { self.error = error.localizedDescription } }
     }
     private func materialLinks(_ materials: [LessonMaterial]) -> some View {
         ForEach(Array(materials.enumerated()), id: \.offset) { _, material in
@@ -1140,7 +1152,7 @@ struct HomeworkView: View {
                 if let resultMessage { Text(resultMessage).font(.footnote) }
                 if let error = diary.homeworkError { Text(error).foregroundStyle(.red).font(.footnote) }
             }
-        }.navigationTitle(current.subject_name ?? "Задание")
+        }.expressiveListStyle().navigationTitle(current.subject_name ?? "Задание")
         .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.item]) { result in
             switch result {
             case .failure(let error): resultMessage = error.localizedDescription
@@ -1158,7 +1170,7 @@ struct AttendanceView: View {
             if let message = diary.additionalError { Text(message).foregroundStyle(.red) }
             if diary.attendance.isEmpty && diary.additionalError == nil { Text("Нет записей за выбранный период").foregroundStyle(.secondary) }
             ForEach(diary.attendance) { day in VStack(alignment: .leading, spacing: 4) { Text(readableDate(day.date)).font(.headline); if let summary = day.summary { Text(summary) }; if let detail = day.description { Text(detail).foregroundStyle(.secondary) } } }
-        }.navigationTitle("Посещаемость").refreshable { await diary.refresh() }
+        }.expressiveListStyle().navigationTitle("Посещаемость").refreshable { await diary.refresh() }
     }
 }
 struct VisitsView: View {
@@ -1167,7 +1179,7 @@ struct VisitsView: View {
         List {
             if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["visits"] { Text(error).foregroundStyle(.red) }
             ForEach(diary.visits) { day in Section(readableDate(day.date)) { ForEach(Array((day.visits ?? []).enumerated()), id: \.offset) { _, visit in VStack(alignment: .leading) { if let entry = visit.in { Text("Вход: \(entry)") }; if let exit = visit.out { Text("Выход: \(exit)") }; if let duration = visit.duration { Text("Время в школе: \(duration)").foregroundStyle(.secondary) } } } } }
-        }.navigationTitle("Проходы").task { await diary.refreshServices(section: "visits") }.refreshable { await diary.refreshServices(section: "visits") }
+        }.expressiveListStyle().navigationTitle("Проходы").task { await diary.refreshServices(section: "visits") }.refreshable { await diary.refreshServices(section: "visits") }
     }
 }
 struct MealsView: View {
@@ -1181,7 +1193,7 @@ struct MealsView: View {
                 if let error = diary.servicesErrors["orders"] { Text(error).foregroundStyle(.red) }
                 ForEach(diary.mealOrders) { order in VStack(alignment: .leading, spacing: 4) { Text(order.items?.first?.complex?.name ?? order.items?.first?.dish?.name ?? "Покупка"); if let amount = order.price ?? order.totalPrice { Text(String(format: "%.2f ₽", Double(amount) / 100)).foregroundStyle(.secondary) }; if let date = order.createdAt { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } } }
             }
-        }.navigationTitle("Питание").task { await diary.refreshServices(section: "meals") }.refreshable { await diary.refreshServices(section: "meals") }
+        }.expressiveListStyle().navigationTitle("Питание").task { await diary.refreshServices(section: "meals") }.refreshable { await diary.refreshServices(section: "meals") }
     }
 }
 struct PortfolioView: View {
@@ -1201,7 +1213,7 @@ struct PortfolioView: View {
                     NavigationLink { PortfolioDetailView(item: item, kind: .event) } label: { portfolioRow(item) }
                 }
             }
-        }.navigationTitle("Портфолио").task { await diary.refreshServices(section: "portfolio") }.refreshable { await diary.refreshServices(section: "portfolio") }
+        }.expressiveListStyle().navigationTitle("Портфолио").task { await diary.refreshServices(section: "portfolio") }.refreshable { await diary.refreshServices(section: "portfolio") }
     }
     private func portfolioRow(_ item: PortfolioItem) -> some View {
         VStack(alignment: .leading, spacing: 4) { Text(item.name ?? "Без названия").font(.headline); if let text = item.description { Text(text) }; let context = [item.category?.value, item.levelReward?.value ?? item.levelEvent?.value, item.rewardType?.value].compactMap { $0 }.filter { !$0.isEmpty }; if !context.isEmpty { Text(context.joined(separator: " · ")).font(.subheadline) }; if let date = item.date ?? item.startDate { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } }
@@ -1221,7 +1233,7 @@ struct GameProfileView: View {
                 if let next = profile.nextLevelXp { LabeledContent("Следующий уровень", value: String(next)) }
                 NavigationLink("Задания за звёзды") { GameWorksView() }
             }
-        }.navigationTitle("Звёзды").task { await diary.refreshServices(section: "game") }.refreshable { await diary.refreshServices(section: "game") }
+        }.expressiveListStyle().navigationTitle("Звёзды").task { await diary.refreshServices(section: "game") }.refreshable { await diary.refreshServices(section: "game") }
     }
 }
 struct SubjectDetail: View {
@@ -1269,7 +1281,7 @@ struct SubjectDetail: View {
                 Stepper("Цель: \(target, specifier: "%.1f")", value: $target, in: 2.0...4.9, step: 0.1)
                 Text(projection).font(.subheadline).foregroundStyle(.secondary)
             }
-        }.navigationTitle(subject.subject_name ?? "Предмет").task(id: "\(subject.id)/\(period?.id ?? "")") {
+        }.expressiveListStyle().navigationTitle(subject.subject_name ?? "Предмет").task(id: "\(subject.id)/\(period?.id ?? "")") {
             fetchedMarks = nil
             loadError = nil
             do { fetchedMarks = try await diary.loadMarks(for: subject, period: period) }

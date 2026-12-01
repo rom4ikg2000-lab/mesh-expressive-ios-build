@@ -248,6 +248,7 @@ struct ExamPrepScreen: View {
             ExamPrepCatalogRows(filter: $filter)
                 .id(revision)
         }
+        .expressiveListStyle()
         .navigationTitle("Подготовка к ОГЭ и ЕГЭ")
         .refreshable { revision = UUID() }
     }
@@ -316,6 +317,7 @@ struct ExamPrepTasksView: View {
                 }
             }
         }
+        .expressiveListStyle()
         .navigationTitle(exam.effectiveName)
         .task(id: exam.effectiveId) { await load() }
         .refreshable { await load() }
@@ -373,6 +375,7 @@ struct ExamPrepMaterialsView: View {
                 Text("Материалы задания не найдены.").foregroundStyle(.secondary)
             }
         }
+        .expressiveListStyle()
         .navigationTitle(task.effectiveTitle)
         .refreshable { revision = UUID() }
     }
