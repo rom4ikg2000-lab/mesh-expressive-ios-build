@@ -174,7 +174,7 @@ private struct ScheduleCard: View {
                 .font(.caption.weight(.bold).monospacedDigit())
                 .foregroundStyle(lesson.cancelled ? palette.onSurfaceVariant : .white)
                 .frame(width: 28, height: 28)
-                .background(lesson.cancelled ? palette.surfaceContainerHigh : palette.primary, in: ExpressiveShapes.segment)
+                .background(lesson.cancelled ? palette.surfaceContainerHigh : palette.primary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 6) {
                 if let begin = lesson.begin_time {
                     Text([begin, lesson.end_time].compactMap { $0 }.joined(separator: " – "))

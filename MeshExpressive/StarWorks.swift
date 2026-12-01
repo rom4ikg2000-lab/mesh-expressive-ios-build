@@ -17,11 +17,8 @@ struct GameWork: Decodable, Identifiable {
 extension Diary {
     private func ensureGameID() async throws -> Int64 {
         if let id = gameProfile?.id, id > 0 { return id }
-        if let guid = student?.personID ?? userGUID, !guid.isEmpty {
-            let profile: GameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid])
-            gameProfile = profile
-            if let id = profile.id, id > 0 { return id }
-        }
+        await refreshServices(section: "game")
+        if let id = gameProfile?.id, id > 0 { return id }
         guard let id = gameID else { throw AuthError.invalidResponse }
         return id
     }
