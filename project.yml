@@ -24,6 +24,12 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Дневник
         TARGETED_DEVICE_FAMILY: '1'
+        # Без этих двух ключей в Info.plist не было CFBundleShortVersionString
+        # и CFBundleVersion: подписывающие утилиты и App Store их требуют.
+        MARKETING_VERSION: '2.9.5'
+        CURRENT_PROJECT_VERSION: '42'
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
     info:
       path: MeshExpressive/Info.plist
       properties:
@@ -33,6 +39,8 @@ targets:
           - CFBundleURLSchemes: [dnevnik-mes, diary-po, gosuslugi-school]
         BGTaskSchedulerPermittedIdentifiers:
           - ru.mesh.expressive.ios.refresh
+        # BGAppRefreshTask без режима fetch системой не запускается.
+        UIBackgroundModes: [fetch]
         UILaunchScreen: {}
   MeshExpressiveTests:
     type: bundle.unit-test
