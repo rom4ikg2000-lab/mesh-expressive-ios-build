@@ -67,11 +67,6 @@ struct PortfolioItemDetailDTO: Decodable {
     let fileReferences: [PortfolioFileRefDTO]?
 }
 
-struct PreviewedAttachment: Identifiable {
-    let id = UUID()
-    let url: URL
-}
-
 enum PortfolioAttachmentHelper {
     static func mergeFiles(detailFiles: [PortfolioFileRefDTO]?, itemFiles: [PortfolioFileRefDTO]?) -> [PortfolioFileRefDTO] {
         var result: [PortfolioFileRefDTO] = []
@@ -205,7 +200,7 @@ struct PortfolioDetailView: View {
     @State private var downloadingFileID: Int64?
     @State private var downloadTask: Task<Void, Never>?
     @State private var fileError: String?
-    @State private var previewAttachment: PreviewedAttachment?
+    @State private var previewAttachment: PreviewFileItem?
 
     private var entityType: String {
         let raw = item.entityType?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -372,7 +367,7 @@ struct PortfolioDetailView: View {
                     studentID: student.id
                 )
                 if !Task.isCancelled {
-                    previewAttachment = PreviewedAttachment(url: localURL)
+                    previewAttachment = PreviewFileItem(url: localURL)
                 }
             } catch is CancellationError {
                 return
@@ -385,25 +380,3 @@ struct PortfolioDetailView: View {
     }
 }
 
-private struct QuickLookPreview: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
-
-    func makeUIViewController(context: Context) -> UINavigationController {
-        let controller = QLPreviewController()
-        controller.dataSource = context.coordinator
-        return UINavigationController(rootViewController: controller)
-    }
-
-    func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {}
-
-    final class Coordinator: NSObject, QLPreviewControllerDataSource {
-        let url: URL
-        init(url: URL) { self.url = url }
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-            url as NSURL
-        }
-    }
-}

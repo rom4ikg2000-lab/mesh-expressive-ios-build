@@ -46,13 +46,27 @@ struct ExpressiveTabBar: View {
             }
         }
         .padding(.horizontal, 7)
-        .padding(.vertical, 7)
-        .background(.regularMaterial, in: Capsule())
-        .overlay {
-            Capsule()
-                .strokeBorder(Color.secondary.opacity(0.16), lineWidth: 0.5)
+        .padding(.vertical, 8)
+        // «Плотное стекло»: матовое размытие + мягкий блик сверху + тонкая световая кромка.
+        .background {
+            ZStack {
+                Capsule().fill(.regularMaterial)
+                Capsule().fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.26), Color.white.opacity(0.04)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+                Capsule().strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.55), Color.white.opacity(0.10)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    lineWidth: 0.8
+                )
+            }
         }
-        .shadow(color: .black.opacity(0.18), radius: 18, x: 0, y: 8)
+        .shadow(color: .black.opacity(0.22), radius: 22, x: 0, y: 10)
         .padding(.horizontal, 14)
         .accessibilityElement(children: .contain)
     }
