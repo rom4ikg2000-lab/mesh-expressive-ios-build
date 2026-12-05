@@ -67,7 +67,11 @@ enum UpdateChecker {
             throw AuthError.server((response as? HTTPURLResponse)?.statusCode ?? 0)
         }
         let releases = try JSONDecoder().decode([AppRelease].self, from: data)
-        return releases.first { !$0.draft }
+        // GitHub не гарантирует порядок в ответе: на практике первый элемент
+        // оказывается старше свежего релиза, и приложение предлагает старую сборку.
+        return releases.filter { !$0.draft }
+            .sorted { $0.published_at > $1.published_at }
+            .first
     }
 
     /// Сравниваем дату публикации с датой сборки, а не номер версии:
