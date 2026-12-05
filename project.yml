@@ -37,6 +37,9 @@ targets:
         CFBundleLocalizations: [ru]
         CFBundleURLTypes:
           - CFBundleURLSchemes: [dnevnik-mes, diary-po, gosuslugi-school]
+        # Нужно, чтобы приложение могло проверить наличие TrollStore
+        # и открыть его диалог установки вместо браузера.
+        LSApplicationQueriesSchemes: [apple-magnifier, itms-services]
         BGTaskSchedulerPermittedIdentifiers:
           - ru.mesh.expressive.ios.refresh
         # BGAppRefreshTask без режима fetch системой не запускается.

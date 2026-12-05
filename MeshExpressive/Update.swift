@@ -26,6 +26,17 @@ struct AppRelease: Identifiable, Decodable {
         URL(string: "https://github.com/\(UpdateChecker.repo)/releases/tag/\(tag_name)")
     }
 
+    /// TrollStore умеет ставить IPA прямо с телефона по этому адресу:
+    /// система открывает его диалог установки, компьютер не нужен.
+    var trollStoreInstallURL: URL? {
+        guard let ipa = ipaURL else { return nil }
+        var components = URLComponents()
+        components.scheme = "apple-magnifier"
+        components.host = "install"
+        components.queryItems = [URLQueryItem(name: "url", value: ipa.absoluteString)]
+        return components.url
+    }
+
     var publishedText: String {
         let parser = ISO8601DateFormatter()
         guard let date = parser.date(from: published_at) else { return published_at }
@@ -92,6 +103,12 @@ struct UpdateSheet: View {
     let release: AppRelease
     @Environment(\.dismiss) private var dismiss
 
+    /// TrollStore ставит сборку сам; без него остаётся скачать IPA и подписать.
+    private var trollStoreURL: URL? {
+        guard let url = release.trollStoreInstallURL, UIApplication.shared.canOpenURL(url) else { return nil }
+        return url
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -111,9 +128,11 @@ struct UpdateSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("IPA в релизе без подписи", systemImage: "exclamationmark.triangle")
+                        Label(trollStoreURL == nil ? "IPA в релизе без подписи" : "Установка на этом iPhone", systemImage: trollStoreURL == nil ? "exclamationmark.triangle" : "checkmark.seal")
                             .font(.subheadline.bold())
-                        Text("Скачайте файл и установите поверх текущей версии через Sideloadly или AltStore — вход и кэш сохранятся. Автоматическая установка по воздуху для неподписанных сборок в iOS недоступна.")
+                        Text(trollStoreURL == nil
+                             ? "Скачайте файл и установите поверх текущей версии через Sideloadly или AltStore — вход и кэш сохранятся. Автоматическая установка по воздуху для неподписанных сборок в iOS недоступна."
+                             : "Откроется TrollStore и предложит поставить сборку поверх текущей. Вход, кэш и настройки сохранятся — приложение просто обновится.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -129,18 +148,35 @@ struct UpdateSheet: View {
                     Button("Позже") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Скачать") {
-                        if let url = release.ipaURL ?? release.pageURL { UIApplication.shared.open(url) }
-                        dismiss()
+                    if let trollStoreURL {
+                        Button("Установить") {
+                            UIApplication.shared.open(trollStoreURL)
+                            dismiss()
+                        }
+                    } else {
+                        Button("Скачать") {
+                            if let url = release.ipaURL ?? release.pageURL { UIApplication.shared.open(url) }
+                            dismiss()
+                        }
                     }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Button("Не показывать для этой сборки") {
-                    UpdateChecker.skippedTag = release.tag_name
-                    dismiss()
+                VStack(spacing: 10) {
+                    if let trollStoreURL {
+                        Button("Скачать IPA вручную") {
+                            if let url = release.ipaURL ?? release.pageURL { UIApplication.shared.open(url) }
+                            dismiss()
+                        }
+                        .font(.footnote)
+                        .accessibilityHint("Откроется браузер со ссылкой на файл \(trollStoreURL.absoluteString)")
+                    }
+                    Button("Не показывать для этой сборки") {
+                        UpdateChecker.skippedTag = release.tag_name
+                        dismiss()
+                    }
+                    .font(.footnote)
                 }
-                .font(.footnote)
                 .padding(.bottom, 8)
             }
         }
