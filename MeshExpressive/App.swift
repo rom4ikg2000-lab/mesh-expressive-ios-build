@@ -923,6 +923,7 @@ struct ContentView: View {
                         Image(systemName: "book.closed.fill").font(.system(size: 52)).foregroundStyle(.indigo)
                         Text("Дневник").font(.largeTitle.bold())
                         Text("Выберите регион и войдите, чтобы открыть свой дневник МЭШ.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        PromoBanner()
 
                         VStack(alignment: .leading, spacing: 8) {
                             Picker("Регион", selection: Binding(
