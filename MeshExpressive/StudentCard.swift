@@ -110,7 +110,7 @@ extension Diary {
                 queryItems: [URLQueryItem(name: "student_id", value: String(targetStudentId))]
             )
             return try JSONDecoder().decode(StudentCardDTO.self, from: data)
-        } catch AuthError.server(404) {
+        } catch AuthError.server(404), AuthError.serverDetail(404, _) {
             return nil
         }
     }
@@ -384,7 +384,7 @@ struct StudentCardView: View {
             state = .loaded(card, qr)
         } catch is CancellationError {
             return
-        } catch AuthError.server(401), AuthError.server(403) {
+        } catch AuthError.server(401), AuthError.server(403), AuthError.serverDetail(401, _), AuthError.serverDetail(403, _) {
             state = .accessDenied
         } catch {
             state = .failed(error.localizedDescription)

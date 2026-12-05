@@ -375,7 +375,7 @@ struct ClassmatesView: View {
             state = .loaded(people)
         } catch is CancellationError {
             return
-        } catch AuthError.server(401), AuthError.server(403) {
+        } catch AuthError.server(401), AuthError.server(403), AuthError.serverDetail(401, _), AuthError.serverDetail(403, _) {
             state = .accessDenied
         } catch {
             state = .failed(error.localizedDescription)
