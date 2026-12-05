@@ -1,3 +1,5 @@
+import Foundation
+
 enum MeshConfig {
     /// Дата сборки, по ней сравниваем с датой публикации релиза на GitHub.
     static let buildDate = "2026-12-05"
