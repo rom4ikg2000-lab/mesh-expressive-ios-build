@@ -74,20 +74,12 @@ enum UpdateChecker {
             .first
     }
 
-    /// Сравниваем дату публикации с датой сборки, а не номер версии:
-    /// теги у нас вида `ios-auth-20261205`, семантической версии в них нет.
-    /// День сравниваем целиком, иначе сборка предлагает обновиться на саму себя.
+    /// Здесь хранится тег, из которого собрана текущая версия. Если он совпадает
+    /// с последним релизом — обновление уже установлено, показывать нечего.
     static func isNewer(_ release: AppRelease) -> Bool {
-        let parser = ISO8601DateFormatter()
-        guard let published = parser.date(from: release.published_at) else { return false }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        guard let built = formatter.date(from: MeshConfig.buildDate) else { return false }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
-        return calendar.startOfDay(for: published) > calendar.startOfDay(for: built)
+        let current = MeshConfig.buildTag
+        guard !current.isEmpty else { return true }
+        return release.tag_name != current
     }
 
     static var skippedTag: String? {

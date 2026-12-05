@@ -898,6 +898,7 @@ struct ContentView: View {
     @State private var customRegionURL = ""
     @State private var showCustomRegion = false
     @State private var pendingUpdate: AppRelease?
+    @State private var updateMessage: String?
     var body: some View {
         Group {
             if diary.token == nil {
@@ -1085,7 +1086,15 @@ struct ContentView: View {
                                 if let error = diary.error { Text(error).foregroundStyle(.red) }
                                 if diary.offline { Text("Нет сети: показаны сохранённые данные.").foregroundStyle(.secondary) }
                                 Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
-                                Button("Проверить обновления") { Task { pendingUpdate = try? await UpdateChecker.latest() } }
+                                Button("Проверить обновления") {
+                                    Task {
+                                        if let release = await UpdateChecker.check() {
+                                            pendingUpdate = release
+                                        } else {
+                                            updateMessage = "Обновлений нет — у вас последняя сборка (\(UpdateChecker.currentVersion))."
+                                        }
+                                    }
+                                }
                                 Button("Выйти", role: .destructive) { diary.logout() }
                             }
                         }.expressiveListStyle().navigationTitle("Профиль")
@@ -1094,6 +1103,14 @@ struct ContentView: View {
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
                 .task { if pendingUpdate == nil { pendingUpdate = await UpdateChecker.check() } }
                 .sheet(item: $pendingUpdate) { release in UpdateSheet(release: release) }
+                .alert("Обновления", isPresented: Binding(
+                    get: { updateMessage != nil },
+                    set: { if !$0 { updateMessage = nil } }
+                )) {
+                    Button("Ок", role: .cancel) { updateMessage = nil }
+                } message: {
+                    Text(updateMessage ?? "")
+                }
     }
 }
 struct HomeworkRow: View {
