@@ -1075,6 +1075,7 @@ struct ContentView: View {
                                 if let error = diary.error { Text(error).foregroundStyle(.red) }
                                 if diary.offline { Text("Нет сети: показаны сохранённые данные.").foregroundStyle(.secondary) }
                                 Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
+                                Button("Проверить обновления") { Task { pendingUpdate = try? await UpdateChecker.latest() } }
                                 Button("Выйти", role: .destructive) { diary.logout() }
                             }
                         }.expressiveListStyle().navigationTitle("Профиль")
