@@ -357,7 +357,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         sessionGeneration += 1
         refreshGeneration += 1
         refreshTask?.cancel(); refreshTask = nil
-        for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret", "epgu_access_token", "epgu_refresh_token", "epgu_session_id", "epgu_user_id", "epgu_client_secret", "epgu_time_marker"] { SecureStore.delete(key) }
+        for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret", "client_stamp", "epgu_access_token", "epgu_refresh_token", "epgu_session_id", "epgu_user_id", "epgu_client_secret", "epgu_time_marker"] { SecureStore.delete(key) }
         try? FileManager.default.removeItem(at: cacheDirectory)
         try? FileManager.default.removeItem(at: portfolioCacheDirectory)
         token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; corePeriods = []; selectedPeriodID = nil; vacations = []; vacationsLoading = false; vacationsError = nil; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; gameProfile = nil; servicesErrors = [:]; error = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; offline = false; busy = false
@@ -476,7 +476,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard session == sessionGeneration else { throw CancellationError() }
-        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         let decoded = try JSONDecoder().decode(T.self, from: data)
         cache(data, for: url)
         return decoded
@@ -516,7 +516,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
         guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return (data, http)
     }
 
@@ -549,7 +549,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
         guard session == sessionGeneration else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return data
     }
     func loadProfile() async throws {
