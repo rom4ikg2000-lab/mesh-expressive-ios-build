@@ -372,10 +372,16 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         return cacheDirectory.appendingPathComponent(digest)
     }
     private func cache(_ data: Data, for url: URL) {
-        do {
-            try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-            try data.write(to: cacheURL(url), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch { /* A cache failure must not affect a successful server request. */ }
+        // Запись идёт в фоне: раньше ответ (расписание на неделю, оценки) писался
+        // на диск синхронно в главном потоке и подвешивал интерфейс на прокрутке.
+        let directory = cacheDirectory
+        let file = cacheURL(url)
+        Task.detached(priority: .utility) {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+                try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            } catch { /* A cache failure must not affect a successful server request. */ }
+        }
     }
     private func requiresAuthToken(for absolutePath: String) -> Bool {
         absolutePath.contains("/acl/")
