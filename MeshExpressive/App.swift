@@ -888,6 +888,7 @@ struct ContentView: View {
     @State private var manualToken = ""
     @State private var customRegionURL = ""
     @State private var showCustomRegion = false
+    @State private var pendingUpdate: AppRelease?
     var body: some View {
         Group {
             if diary.token == nil {
@@ -1080,6 +1081,8 @@ struct ContentView: View {
                     }.tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
                 }.task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
+                .task { if pendingUpdate == nil { pendingUpdate = await UpdateChecker.check() } }
+                .sheet(item: $pendingUpdate) { release in UpdateSheet(release: release) }
     }
 }
 struct HomeworkRow: View {
