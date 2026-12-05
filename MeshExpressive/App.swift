@@ -201,7 +201,7 @@ func readableDate(_ raw: String) -> String {
     let prefix = String(raw.prefix(10))
     let input = DateFormatter(); input.locale = Locale(identifier: "en_US_POSIX"); input.dateFormat = "yyyy-MM-dd"
     guard let day = input.date(from: prefix) else { return raw }
-    let output = DateFormatter(); output.locale = Locale(identifier: "ru_RU"); output.dateStyle = .medium
+    let output = DateFormatter(); output.locale = Locale(identifier: "ru_RU"); output.dateFormat = "d MMMM yyyy"
     let date = output.string(from: day)
     if raw.count >= 16 { return date + ", " + String(raw.dropFirst(11).prefix(5)) }
     return date
@@ -535,7 +535,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         if authorized {
             guard let token else { throw AuthError.missingToken }
             req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-            req.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+            req.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         }
         if let globalRoleId {
             req.setValue(String(globalRoleId), forHTTPHeaderField: "x-mes-globalRoleId")
@@ -706,14 +706,24 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
         loadedHomework = key
     }
+    /// Адреса для записи должны учитывать регион так же, как и чтение:
+    /// у колледжа и в регионах.path отличается, а хост не всегда school.mos.ru.
+    private func writeURL(_ path: String, query: [URLQueryItem] = []) -> URL? {
+        let base = region.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var components = URLComponents(string: base + RegionRegistry.rewritePath(path, for: region))
+        if !query.isEmpty { components?.queryItems = query }
+        return components?.url
+    }
+
     func setHomeworkDone(_ homework: Homework) async {
-        guard let id = homework.homework_entry_student_id, let token else { return }
+        guard let id = homework.homework_entry_student_id, let token,
+              let url = writeURL("/api/family/mobile/v1/homeworks/\(id)/done") else { return }
         homeworkError = nil
-        var req = URLRequest(url: URL(string: "https://school.mos.ru/api/family/mobile/v1/homeworks/\(id)/done")!)
+        var req = URLRequest(url: url)
         req.httpMethod = homework.is_done == true ? "DELETE" : "POST"
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        req.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        req.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
         do {
             let (_, response) = try await URLSession.shared.data(for: req)
@@ -754,12 +764,13 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"multipartFile\"; filename=\"\(filename)\"\r\nContent-Type: \(mime)\r\n\r\n".utf8)
         body.append(bytes); body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        var request = URLRequest(url: URL(string: "https://school.mos.ru/api/family/mobile/v1/homeworks/\(id)/attachment?type=lesson")!)
+        guard let url = writeURL("/api/family/mobile/v1/homeworks/\(id)/attachment", query: [URLQueryItem(name: "type", value: "lesson")]) else { throw AuthError.invalidResponse }
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"; request.httpBody = body
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
         let (_, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
@@ -768,13 +779,11 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     func deleteHomeworkAttachment(_ homework: Homework, attachment: HomeworkAttachment) async throws {
         guard let homeworkID = homework.homework_entry_student_id, let fileID = attachment.file_id ?? attachment.id, let token else { throw AuthError.invalidResponse }
-        var components = URLComponents(string: "https://school.mos.ru/api/family/mobile/v1/homeworks/\(homeworkID)/attachment")!
-        components.queryItems = [URLQueryItem(name: "attachment_ids", value: String(fileID)), URLQueryItem(name: "type", value: "lesson")]
-        guard let url = components.url else { throw AuthError.invalidResponse }
+        guard let url = writeURL("/api/family/mobile/v1/homeworks/\(homeworkID)/attachment", query: [URLQueryItem(name: "attachment_ids", value: String(fileID)), URLQueryItem(name: "type", value: "lesson")]) else { throw AuthError.invalidResponse }
         var request = URLRequest(url: url); request.httpMethod = "DELETE"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
         let (_, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
@@ -795,7 +804,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         request.httpMethod = method
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -818,7 +827,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         request.setValue(token, forHTTPHeaderField: "Auth-Token")
         request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
         request.setValue("student", forHTTPHeaderField: "x-mes-role")
-        request.setValue("familymp", forHTTPHeaderField: "x-mes-subsystem")
+        request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
         let (data, response) = try await URLSession.shared.data(for: request, delegate: PartnerRedirect())
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }

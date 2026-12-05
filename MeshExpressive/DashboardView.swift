@@ -35,7 +35,9 @@ struct DashboardView: View {
     }
 
     private var targetDay: Date {
-        tomorrowMode ? (Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()) : Date()
+        // Данные diary.lessons/.homeworks загружены на неделю diary.selectedDay,
+        // поэтому «сегодня» должно считать от выбранного дня, а не от системных часов.
+        tomorrowMode ? (Calendar.current.date(byAdding: .day, value: 1, to: diary.selectedDay) ?? diary.selectedDay) : diary.selectedDay
     }
 
     private var dayLessons: [Lesson] {
@@ -44,7 +46,7 @@ struct DashboardView: View {
     }
 
     private var upcomingHomeworks: [Homework] {
-        let todayKey = SchoolWeek.key(Date())
+        let todayKey = SchoolWeek.key(diary.selectedDay)
         let active = diary.homeworks.filter { $0.is_done != true && ($0.dueDay ?? "9999-99-99") >= todayKey }
         return Array((active.isEmpty ? diary.homeworks.filter { $0.is_done != true } : active).prefix(3))
     }
