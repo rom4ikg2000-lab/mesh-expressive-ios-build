@@ -1,0 +1,59 @@
+import SwiftUI
+import UIKit
+
+/// Плавающая панель вкладок в стиле Material 3 Expressive:
+/// овальная, приподнята над низом экрана, активная вкладка подсвечена капсулой.
+struct ExpressiveTabBar: View {
+    @Binding var selected: Int
+
+    private let items: [(title: String, icon: String)] = [
+        ("Главная", "house.fill"),
+        ("Уроки", "calendar"),
+        ("Задания", "checklist"),
+        ("Оценки", "star.fill"),
+        ("Профиль", "person.fill")
+    ]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items.indices, id: \.self) { index in
+                let item = items[index]
+                Button {
+                    guard selected != index else { return }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.76)) {
+                        selected = index
+                    }
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 20, weight: .semibold))
+                        Text(item.title)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .frame(width: 62, height: 46)
+                    .foregroundStyle(selected == index ? Color.accentColor : Color.secondary)
+                    .background(
+                        Capsule()
+                            .fill(selected == index ? Color.accentColor.opacity(0.16) : Color.clear)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(selected == index ? [.isSelected] : [])
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.secondary.opacity(0.16), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 18, x: 0, y: 8)
+        .padding(.horizontal, 14)
+        .accessibilityElement(children: .contain)
+    }
+}

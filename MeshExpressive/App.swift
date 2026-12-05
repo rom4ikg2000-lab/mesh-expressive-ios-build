@@ -873,6 +873,11 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 }
 
 @main struct MeshExpressiveApp: App {
+    init() {
+        // Нативную полоску вкладок прячем: вместо неё плавающий овал ExpressiveTabBar.
+        UITabBar.appearance().isHidden = true
+    }
+
     @StateObject private var diary = Diary()
     @AppStorage("appearance") private var appearance = 0
     var body: some Scene {
@@ -989,7 +994,8 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var mainTabView: some View {
-                TabView(selection: $selectedTab) {
+        ZStack(alignment: .bottom) {
+            TabView(selection: $selectedTab) {
                     NavigationStack { DashboardView(selectedTab: $selectedTab) }
                         .tabItem { Label("Главная", systemImage: "house.fill") }.tag(0)
                     NavigationStack { WeeklyScheduleView() }
@@ -1099,7 +1105,12 @@ struct ContentView: View {
                             }
                         }.expressiveListStyle().navigationTitle("Профиль")
                     }.tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
-                }.task(id: diary.weekRequest) { await diary.refreshWeek() }
+            }
+            .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 88) }
+            ExpressiveTabBar(selected: $selectedTab)
+                .padding(.bottom, 12)
+        }
+        .task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
                 .task { if pendingUpdate == nil { pendingUpdate = await UpdateChecker.check() } }
                 .sheet(item: $pendingUpdate) { release in UpdateSheet(release: release) }
