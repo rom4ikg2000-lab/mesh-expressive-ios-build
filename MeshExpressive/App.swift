@@ -655,6 +655,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
                 additionalError = nil
             } catch {
                 guard generation == refreshGeneration else { return }
+                // Ошибка datamart не означает «оценок нет»: оставляем предыдущие данные.
                 self.error = error.localizedDescription
             }
             return
@@ -755,9 +756,37 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
 
     func setHomeworkDone(_ homework: Homework) async {
-        guard let id = homework.homework_entry_student_id, let token,
-              let url = writeURL("/api/family/mobile/v1/homeworks/\(id)/done") else { return }
+        guard let token else { return }
         homeworkError = nil
+
+        if region.isGosuslugiProvider {
+            guard let student else {
+                homeworkError = "Не выбран ученик."
+                return
+            }
+            let done = homework.is_done != true
+            let rawDate = homework.dueDay ?? homework.date ?? ""
+            let parser = DateFormatter()
+            parser.locale = Locale(identifier: "en_US_POSIX")
+            parser.dateFormat = "yyyy-MM-dd"
+            let due = parser.date(from: String(rawDate.prefix(10))) ?? Date()
+            var item: [String: Any] = [
+                "homework_id": String(homework.homework_entry_student_id ?? homework.id),
+                "interval_id": GosuslugiIntervalHelper.intervalID(for: due),
+                "completed": done
+            ]
+            if done { item["complete_datetime"] = ISO8601DateFormatter().string(from: Date()) }
+            let payload: [String: Any] = ["student_id": String(student.id), "homeworks": [item]]
+            do {
+                let body = try JSONSerialization.data(withJSONObject: payload)
+                _ = try await gosuslugiRequest("api/myschool/v1/homework", method: "POST", body: body)
+                await refreshWeek()
+            } catch { homeworkError = error.localizedDescription }
+            return
+        }
+
+        guard let id = homework.homework_entry_student_id,
+              let url = writeURL("/api/family/mobile/v1/homeworks/\(id)/done") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = homework.is_done == true ? "DELETE" : "POST"
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")

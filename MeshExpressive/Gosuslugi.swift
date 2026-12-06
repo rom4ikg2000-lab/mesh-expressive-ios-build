@@ -618,25 +618,27 @@ extension Diary {
             let (parentData, _) = try await gosuslugiRequest("api/myschool/v2/auth/student?role=PARENT")
             dtos = (try? JSONDecoder().decode([EpguStudentInfoDTO].self, from: parentData)) ?? []
         }
-        for dto in dtos where dto.permission_mark == false {
-            if let sid = dto.student_id {
-                let body = try? JSONSerialization.data(withJSONObject: ["student_id": sid, "prn_mark": true])
-                _ = try? await gosuslugiRequest("api/myschool/v1/auth/prn", method: "POST", body: body)
-            }
-        }
+        // Раньше приложение само отправляло prn_mark=true, меняя согласие
+        // на обработку оценок без вопроса пользователю. Этого делать нельзя:
+        // согласие меняется только на сайте Госуслуг.
         return GosuslugiMapper.mapStudents(dtos)
     }
 
     func fetchGosuslugiDatamart(requests: [EpguDatamartRequest]) async throws -> [EpguDatamartResponse] {
         let body = try JSONEncoder().encode(requests)
-        for _ in 0..<10 {
+        var attempts = 0
+        while attempts < 10 {
+            attempts += 1
             let (data, http) = try await gosuslugiRequest("api/myschool/v1/datamart", method: "POST", body: body)
             if http.statusCode == 202 {
+                if attempts == 10 {
+                    throw AuthError.serverDetail(202, "Данные Госуслуг ещё готовятся. Попробуйте обновить позже.")
+                }
                 try await Task.sleep(nanoseconds: 2_000_000_000)
                 continue
             }
             return try JSONDecoder().decode([EpguDatamartResponse].self, from: data)
         }
-        return []
+        throw AuthError.serverDetail(202, "Данные Госуслуг ещё готовятся.")
     }
 }
