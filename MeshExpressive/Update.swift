@@ -1,12 +1,14 @@
 import Foundation
 import SwiftUI
 import UIKit
+import CryptoKit
 
 /// Сборка из GitHub Releases: тег, заметки и ссылка на IPA.
 struct AppRelease: Identifiable, Decodable {
     struct Asset: Decodable {
         let name: String
         let browser_download_url: String
+        let digest: String?
     }
 
     let id: Int
@@ -17,24 +19,14 @@ struct AppRelease: Identifiable, Decodable {
     let draft: Bool
     let assets: [Asset]
 
-    var ipaURL: URL? {
-        assets.first { $0.name.lowercased().hasSuffix(".ipa") }
-            .flatMap { URL(string: $0.browser_download_url) }
+    var ipaAsset: Asset? {
+        let candidates = assets.filter { $0.name.lowercased().hasSuffix(".ipa") }
+        return candidates.count == 1 ? candidates[0] : nil
     }
+    var ipaURL: URL? { ipaAsset.flatMap { URL(string: $0.browser_download_url) } }
 
     var pageURL: URL? {
         URL(string: "https://github.com/\(UpdateChecker.repo)/releases/tag/\(tag_name)")
-    }
-
-    /// TrollStore умеет ставить IPA прямо с телефона по этому адресу:
-    /// система открывает его диалог установки, компьютер не нужен.
-    var trollStoreInstallURL: URL? {
-        guard let ipa = ipaURL else { return nil }
-        var components = URLComponents()
-        components.scheme = "apple-magnifier"
-        components.host = "install"
-        components.queryItems = [URLQueryItem(name: "url", value: ipa.absoluteString)]
-        return components.url
     }
 
     var publishedText: String {
@@ -45,6 +37,102 @@ struct AppRelease: Identifiable, Decodable {
         output.dateStyle = .long
         return output.string(from: date)
     }
+}
+
+enum IPAError: LocalizedError {
+    case missingHash, invalidURL, download, mismatch, tooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .missingHash: return "В метаданных IPA отсутствует корректный SHA-256. Проверенная установка недоступна."
+        case .invalidURL: return "В релизе отсутствует корректная HTTPS-ссылка на IPA."
+        case .download: return "Не удалось скачать IPA с GitHub. Попробуйте ещё раз."
+        case .mismatch: return "SHA-256 скачанного IPA не совпадает с указанным в GitHub. Файл удалён, установка остановлена."
+        case .tooLarge: return "Размер IPA превышает допустимый предел. Загрузка остановлена."
+        }
+    }
+}
+
+enum IPAVerifier {
+    static let maximumSize: Int64 = 512 * 1024 * 1024
+
+    static func validInitialURL(_ url: URL, tag: String, name: String) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.host?.lowercased() == "github.com",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.query == nil, parts.fragment == nil else { return false }
+        return url.pathComponents == ["/", "rom4ikg2000-lab", "mesh-expressive-ios-build", "releases", "download", tag, name]
+    }
+
+    static func validRedirect(_ url: URL) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
+              parts.port == nil, parts.fragment == nil else { return false }
+        return ["release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com"].contains(parts.host?.lowercased() ?? "")
+    }
+    static func expectedHash(_ digest: String?) -> String? {
+        guard let digest = digest, digest.lowercased().hasPrefix("sha256:") else { return nil }
+        let hash = String(digest.dropFirst(7)).lowercased()
+        guard hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return hash
+    }
+
+    static func verify(file: URL, expected: String) throws {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
+            try Task.checkCancellation()
+            hasher.update(data: data)
+        }
+        let actual = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard actual == expected else { throw IPAError.mismatch }
+    }
+
+    static func download(_ asset: AppRelease.Asset, tag: String) async throws -> URL {
+        guard let expected = expectedHash(asset.digest) else { throw IPAError.missingHash }
+        guard let url = URL(string: asset.browser_download_url), validInitialURL(url, tag: tag, name: asset.name) else { throw IPAError.invalidURL }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 120
+        let (temporary, response) = try await URLSession.shared.download(for: request, delegate: IPADownloadDelegate())
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let finalURL = http.url, validInitialURL(finalURL, tag: tag, name: asset.name) || validRedirect(finalURL) else { throw IPAError.download }
+        let size = (try FileManager.default.attributesOfItem(atPath: temporary.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0, size <= maximumSize else { throw IPAError.tooLarge }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent("MeshExpressive.ipa")
+        do {
+            try FileManager.default.moveItem(at: temporary, to: destination)
+            let hashTask = Task.detached(priority: .userInitiated) {
+                try verify(file: destination, expected: expected)
+            }
+            try await withTaskCancellationHandler(operation: {
+                try await hashTask.value
+            }, onCancel: {
+                hashTask.cancel()
+            })
+            try Task.checkCancellation()
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+}
+
+private final class IPADownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(request.url.map(IPAVerifier.validRedirect) == true ? request : nil)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten > IPAVerifier.maximumSize || totalBytesExpectedToWrite > IPAVerifier.maximumSize {
+            downloadTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
 }
 
 enum UpdateChecker {
@@ -63,15 +151,19 @@ enum UpdateChecker {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("MeshExpressive-iOS", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url == url else {
             throw AuthError.server((response as? HTTPURLResponse)?.statusCode ?? 0)
         }
         let releases = try JSONDecoder().decode([AppRelease].self, from: data)
         // GitHub не гарантирует порядок в ответе: на практике первый элемент
         // оказывается старше свежего релиза, и приложение предлагает старую сборку.
-        return releases.filter { !$0.draft }
-            .sorted { $0.published_at > $1.published_at }
-            .first
+        let published = releases.filter { !$0.draft }.sorted { $0.published_at > $1.published_at }
+        guard let candidate = published.first else { return nil }
+        // Never offer a release older than the installed tag when it is in this response.
+        if let installed = published.first(where: { $0.tag_name == MeshConfig.buildTag }),
+           candidate.published_at <= installed.published_at { return nil }
+        return candidate
     }
 
     /// Здесь хранится тег, из которого собрана текущая версия. Если он совпадает
@@ -98,12 +190,9 @@ enum UpdateChecker {
 struct UpdateSheet: View {
     let release: AppRelease
     @Environment(\.dismiss) private var dismiss
-
-    /// TrollStore ставит сборку сам; без него остаётся скачать IPA и подписать.
-    private var trollStoreURL: URL? {
-        guard let url = release.trollStoreInstallURL, UIApplication.shared.canOpenURL(url) else { return nil }
-        return url
-    }
+    @State private var preparing = false
+    @State private var shareFile: SharedIPA?
+    @State private var errorMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -124,16 +213,15 @@ struct UpdateSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(trollStoreURL == nil ? "IPA в релизе без подписи" : "Установка на этом iPhone", systemImage: trollStoreURL == nil ? "exclamationmark.triangle" : "checkmark.seal")
+                        Label("Проверка обновления", systemImage: "checkmark.shield")
                             .font(.subheadline.bold())
-                        Text(trollStoreURL == nil
-                             ? "Скачайте файл и установите поверх текущей версии через Sideloadly или AltStore — вход и кэш сохранятся. Автоматическая установка по воздуху для неподписанных сборок в iOS недоступна."
-                             : "Откроется TrollStore и предложит поставить сборку поверх текущей. Вход, кэш и настройки сохранятся — приложение просто обновится.")
+                        Text("Приложение скачает IPA и сравнит его SHA-256 с метаданными GitHub. Затем в меню «Поделиться» выберите TrollStore. Хеш подтверждает совпадение с релизом, но не является независимой цифровой подписью.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                     .padding(14)
                     .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    if preparing { ProgressView("Скачивание и проверка IPA…") }
                 }
                 .padding(20)
             }
@@ -141,40 +229,64 @@ struct UpdateSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Позже") { dismiss() }
+                    Button("Позже") { dismiss() }.disabled(preparing)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if let trollStoreURL {
-                        Button("Установить") {
-                            UIApplication.shared.open(trollStoreURL)
-                            dismiss()
-                        }
-                    } else {
-                        Button("Скачать") {
-                            if let url = release.ipaURL ?? release.pageURL { UIApplication.shared.open(url) }
-                            dismiss()
-                        }
-                    }
+                    Button("Подготовить") { prepare() }.disabled(preparing)
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
-                    if let trollStoreURL {
-                        Button("Скачать IPA вручную") {
-                            if let url = release.ipaURL ?? release.pageURL { UIApplication.shared.open(url) }
-                            dismiss()
-                        }
-                        .font(.footnote)
-                        .accessibilityHint("Откроется браузер со ссылкой на файл \(trollStoreURL.absoluteString)")
+                    if let url = release.pageURL {
+                        Link("Открыть страницу релиза", destination: url).font(.footnote)
                     }
                     Button("Не показывать для этой сборки") {
                         UpdateChecker.skippedTag = release.tag_name
                         dismiss()
                     }
                     .font(.footnote)
+                    .disabled(preparing)
                 }
                 .padding(.bottom, 8)
             }
         }
+        .interactiveDismissDisabled(preparing)
+        .sheet(item: $shareFile) { file in
+            IPAShareSheet(url: file.url) {
+                try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
+                shareFile = nil
+            }
+        }
+        .alert("Не удалось подготовить обновление", isPresented: Binding(
+            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+        )) { Button("Ок", role: .cancel) { errorMessage = nil } } message: { Text(errorMessage ?? "") }
     }
+
+    private func prepare() {
+        guard let asset = release.ipaAsset else { errorMessage = "В релизе должен быть ровно один IPA."; return }
+        preparing = true
+        Task {
+            defer { preparing = false }
+            do { shareFile = SharedIPA(url: try await IPAVerifier.download(asset, tag: release.tag_name)) }
+            catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? "Не удалось скачать или проверить IPA: \(error.localizedDescription)" }
+        }
+    }
+}
+
+private struct SharedIPA: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct IPAShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    let completion: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in completion() }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
