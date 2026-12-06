@@ -2,6 +2,11 @@ import SwiftUI
 
 private enum PlannerMode { case day, week }
 
+private func capitalizedFirst(_ text: String) -> String {
+    guard let first = text.first else { return text }
+    return String(first).uppercased() + String(text.dropFirst())
+}
+
 private func dayCaption(_ date: Date, pattern: String) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "ru_RU")
@@ -46,8 +51,8 @@ private struct WeekHeader: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 47)
                         .foregroundStyle(chosen ? Color.white : index == 6 ? Color.red : Color.primary)
-                        .background(chosen ? Color.indigo : Color.clear, in: RoundedRectangle(cornerRadius: 13))
-                        .overlay { if today { RoundedRectangle(cornerRadius: 13).stroke(Color.indigo, lineWidth: 1.5) } }
+                        .background(chosen ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 13))
+                        .overlay { if today { RoundedRectangle(cornerRadius: 13).stroke(Color.accentColor, lineWidth: 1.5) } }
                     }.buttonStyle(.plain)
                     .accessibilityLabel(dayCaption(date, pattern: "EEEE, d MMMM yyyy"))
                     .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -79,7 +84,7 @@ private struct WeekHeader: View {
     private func arrow(_ icon: String, _ label: String, _ offset: Int) -> some View {
         Button { day = week.move(day, weeks: offset) } label: {
             Image(systemName: icon).frame(width: 44, height: 44)
-                .background(Color.indigo.opacity(0.10), in: Circle())
+                .background(Color.accentColor.opacity(0.10), in: Circle())
         }.buttonStyle(.plain).accessibilityLabel(label)
     }
 }
@@ -145,7 +150,7 @@ struct WeeklyScheduleView: View {
                                     .listRowBackground(palette.surfaceContainerLow)
                             }
                         } header: {
-                            Text(dayCaption(date, pattern: "EEEE, d MMMM").capitalized).textCase(nil)
+                            Text(capitalizedFirst(dayCaption(date, pattern: "EEEE, d MMMM"))).textCase(nil)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.onSurfaceVariant)
                         }
@@ -259,7 +264,7 @@ struct HomeworkListView: View {
                 .foregroundStyle(.secondary)
         }
         ForEach(populated, id: \.self) { date in
-            Section(dayCaption(date, pattern: "EEEE, d MMMM").capitalized) {
+            Section(capitalizedFirst(dayCaption(date, pattern: "EEEE, d MMMM"))) {
                 links(grouped[SchoolWeek.key(date)] ?? [])
             }.textCase(nil)
         }

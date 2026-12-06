@@ -1006,15 +1006,23 @@ struct ContentView: View {
                         List {
                             if !diary.studyPeriods.isEmpty {
                                 Section {
-                                    Picker("Период", selection: Binding(
-                                        get: { diary.selectedPeriod?.id ?? "" },
-                                        set: { diary.selectedPeriodID = $0 }
-                                    )) {
-                                        ForEach(diary.studyPeriods) { period in
-                                            Text(period.shortTitle).tag(period.id)
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 8) {
+                                            ForEach(diary.studyPeriods) { period in
+                                                let chosen = diary.selectedPeriod?.id == period.id
+                                                Button { diary.selectedPeriodID = period.id } label: {
+                                                    Text(period.shortTitle)
+                                                        .font(.caption.weight(.semibold))
+                                                        .padding(.horizontal, 14)
+                                                        .padding(.vertical, 8)
+                                                        .foregroundStyle(chosen ? Color.white : Color.secondary)
+                                                        .background(chosen ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .accessibilityAddTraits(chosen ? [.isSelected] : [])
+                                            }
                                         }
                                     }
-                                    .pickerStyle(.segmented)
                                 }
                             }
                             if !diary.scopedSubjects.isEmpty {
@@ -1064,46 +1072,7 @@ struct ContentView: View {
                         }.expressiveListStyle().navigationTitle("Оценки").refreshable { await diary.refresh() }
                     }.tabItem { Label("Оценки", systemImage: "star.fill") }.tag(3)
                     NavigationStack {
-                        Form {
-                            Section("Учёба и экзамены") {
-                                if diary.region.isCollege {
-                                    NavigationLink("Зачётная книжка СПО") { GradebookView(diary: diary) }
-                                }
-                                NavigationLink("Экзамены и диагностики") { ResultsView() }
-                                NavigationLink("Подготовка к ОГЭ и ЕГЭ") { ExamPrepScreen() }
-                                NavigationLink("Гибкие навыки") { SoftSkillsView(diary: diary) }
-                                NavigationLink("Посещаемость") { AttendanceView() }
-                                NavigationLink("Проходы в школу") { VisitsView() }
-                            }
-                            Section("Профиль и сервисы") {
-                                NavigationLink(diary.region.isCollege ? "Студенческий билет СПО" : "Карточка ученика") { StudentCardView() }
-                                NavigationLink("Портфолио") { PortfolioView() }
-                                NavigationLink("Одноклассники") { ClassmatesView() }
-                                NavigationLink("Рейтинг класса") { RankView() }
-                                NavigationLink("Подарки и звёзды") { GiftsView() }
-                                NavigationLink("Звёзды и уровень") { GameProfileView() }
-                                NavigationLink("Питание") { MealsView() }
-                            }
-                            Section("Настройки и аккаунт") {
-                                NavigationLink("Настройки и уведомления") { SettingsView() }
-                                if diary.students.count > 1 { Picker("Ученик", selection: Binding(get: { diary.student?.id ?? 0 }, set: { id in diary.student = diary.students.first { $0.id == id }; diary.selectedPeriodID = nil; diary.corePeriods = []; diary.vacations = []; diary.vacationsError = nil; Task { await diary.refresh() } })) { ForEach(diary.students) { Text($0.title).tag($0.id) } } }
-                                if let student = diary.student { LabeledContent("Ученик", value: student.title); if let grade = student.class_name { LabeledContent("Класс", value: grade) } }
-                                LabeledContent("Регион", value: diary.region.shortName)
-                                if let error = diary.error { Text(error).foregroundStyle(.red) }
-                                if diary.offline { Text("Нет сети: показаны сохранённые данные.").foregroundStyle(.secondary) }
-                                Button("Обновить") { Task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } else { await diary.refresh() } } }
-                                Button("Проверить обновления") {
-                                    Task {
-                                        if let release = await UpdateChecker.check() {
-                                            pendingUpdate = release
-                                        } else {
-                                            updateMessage = "Обновлений нет — у вас последняя сборка (\(UpdateChecker.currentVersion))."
-                                        }
-                                    }
-                                }
-                                Button("Выйти", role: .destructive) { diary.logout() }
-                            }
-                        }.expressiveListStyle().navigationTitle("Профиль")
+                        ProfileView(pendingUpdate: $pendingUpdate, updateMessage: $updateMessage)
                     }.tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
             }
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 88) }

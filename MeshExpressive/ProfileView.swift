@@ -1,0 +1,215 @@
+import SwiftUI
+
+/// Профиль в стиле веб-МЭШ: шапка с учеником и плитки сервисов,
+/// а не длинный серый Form.
+struct ProfileView: View {
+    @EnvironmentObject var diary: Diary
+    @Environment(\.colorScheme) private var colorScheme
+    @Binding var pendingUpdate: AppRelease?
+    @Binding var updateMessage: String?
+
+    private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                profileHeader
+
+                section("Учёба и экзамены") {
+                    if diary.region.isCollege {
+                        tile("Зачётная книжка", subtitle: "СПО", icon: "book.closed", tint: palette.primary) {
+                            GradebookView(diary: diary)
+                        }
+                    }
+                    tile("Экзамены", subtitle: "ОГЭ, ЕГЭ, диагностики", icon: "graduationcap", tint: .orange) {
+                        ResultsView()
+                    }
+                    tile("Подготовка", subtitle: "К ОГЭ и ЕГЭ", icon: "target", tint: .pink) {
+                        ExamPrepScreen()
+                    }
+                    tile("Гибкие навыки", subtitle: "Диагностика", icon: "sparkles", tint: .purple) {
+                        SoftSkillsView(diary: diary)
+                    }
+                    tile("Посещаемость", subtitle: "Пропуски и опоздания", icon: "checkmark.circle", tint: .green) {
+                        AttendanceView()
+                    }
+                    tile("Проходы", subtitle: "Время входа и выхода", icon: "door.left.hand.open", tint: .teal) {
+                        VisitsView()
+                    }
+                }
+
+                section("Профиль и сервисы") {
+                    tile(diary.region.isCollege ? "Студенческий" : "Карточка", subtitle: "Ученика и QR", icon: "person.text.rectangle", tint: palette.primary) {
+                        StudentCardView()
+                    }
+                    tile("Портфолио", subtitle: "Достижения и олимпиады", icon: "trophy", tint: .yellow) { PortfolioView() }
+                    tile("Одноклассники", subtitle: "Список класса", icon: "person.3", tint: .blue) { ClassmatesView() }
+                    tile("Рейтинг", subtitle: "Место в классе", icon: "chart.bar", tint: .indigo) { RankView() }
+                    tile("Подарки", subtitle: "И звёзды", icon: "gift", tint: .pink) { GiftsView() }
+                    tile("Уровень", subtitle: "Звёзды и награды", icon: "star.circle", tint: .orange) { GameProfileView() }
+                    tile("Питание", subtitle: "Баланс и заказы", icon: "fork.knife", tint: .green) { MealsView() }
+                }
+
+                settingsCard
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .background(palette.surface.ignoresSafeArea())
+        .navigationTitle("Профиль")
+    }
+
+    private var initials: String {
+        let parts = (diary.student?.title ?? "Ученик").split(separator: " ").map(String.init)
+        return parts.prefix(2).compactMap { $0.first }.map(String.init).joined()
+    }
+
+    private var profileHeader: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(
+                    colors: [palette.primary, palette.primary.opacity(0.55)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                )
+                .frame(height: 74)
+
+                HStack(spacing: 14) {
+                    Circle()
+                        .fill(.white.opacity(0.22))
+                        .frame(width: 66, height: 66)
+                        .overlay {
+                            Text(initials)
+                                .font(.title3.bold())
+                                .foregroundStyle(.white)
+                        }
+                        .overlay { Circle().stroke(.white.opacity(0.5), lineWidth: 1) }
+                        .offset(y: 22)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(diary.student?.title ?? "Ученик")
+                            .font(.title3.bold())
+                            .foregroundStyle(.primary)
+                        if let grade = diary.student?.class_name, !grade.isEmpty {
+                            Text(grade).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Text(diary.region.shortName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.bottom, 10)
+                    .offset(y: 22)
+                }
+                .padding(.horizontal, 18)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+
+            HStack(spacing: 8) {
+                Label("Профиль", systemImage: "person.fill")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(palette.primary.opacity(0.14), in: Capsule())
+                    .foregroundStyle(palette.primary)
+                Text("Личные данные и настройки")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title.uppercased())
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+            LazyVGrid(columns: columns, spacing: 12, content: content)
+        }
+    }
+
+    private func tile<Destination: View>(
+        _ title: String, subtitle: String, icon: String, tint: Color,
+        @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink { destination() } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(tint)
+                    .frame(width: 38, height: 38)
+                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+            .padding(14)
+            .background(palette.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Настройки и аккаунт")
+                .font(.headline)
+
+            if diary.students.count > 1 {
+                Picker("Ученик", selection: Binding(
+                    get: { diary.student?.id ?? 0 },
+                    set: { id in
+                        diary.student = diary.students.first { $0.id == id }
+                        diary.selectedPeriodID = nil
+                        diary.corePeriods = []
+                        diary.vacations = []
+                        diary.vacationsError = nil
+                        Task { await diary.refresh() }
+                    }
+                )) {
+                    ForEach(diary.students) { Text($0.title).tag($0.id) }
+                }
+                .pickerStyle(.menu)
+            }
+
+            NavigationLink("Настройки и уведомления") { SettingsView() }
+                .font(.subheadline)
+
+            if let error = diary.error { Text(error).font(.caption).foregroundStyle(.red) }
+            if diary.offline {
+                Label("Нет сети — показаны сохранённые данные", systemImage: "wifi.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 10) {
+                Button("Обновить") {
+                    Task {
+                        if diary.student == nil { try? await diary.loadProfile() } else { await diary.refresh() }
+                    }
+                }
+                .buttonStyle(ExpressiveBounceButtonStyle())
+
+                Button("Проверить обновления") {
+                    Task {
+                        if let release = await UpdateChecker.check() { pendingUpdate = release }
+                        else { updateMessage = "Обновлений нет — у вас последняя сборка (\(UpdateChecker.currentVersion))." }
+                    }
+                }
+                .buttonStyle(ExpressiveBounceButtonStyle())
+            }
+
+            Button("Выйти", role: .destructive) { diary.logout() }
+                .buttonStyle(.borderless)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(palette.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+}
