@@ -20,8 +20,11 @@ final class RegionAndNotificationTests: XCTestCase {
     func testCustomRegionNormalization() {
         XCTAssertNil(RegionRegistry.custom(url: "   "))
         let custom = RegionRegistry.custom(url: "edu.example.ru/login")
-        XCTAssertEqual(custom?.apiSchoolUrl, "https://edu.example.ru")
+        // Путь, порт и схема больше не теряются — кастомный сервер может жить
+        // не в корне на 443, например http://192.168.1.10:8080/mes.
+        XCTAssertEqual(custom?.apiSchoolUrl, "https://edu.example.ru/login")
         XCTAssertEqual(custom?.apiHost, "edu.example.ru")
+        XCTAssertEqual(RegionRegistry.custom(url: "http://192.168.1.10:8080/mes")?.apiSchoolUrl, "http://192.168.1.10:8080/mes")
     }
 
     func testNotificationQuietHoursAndDeduplicationAndDiff() throws {
