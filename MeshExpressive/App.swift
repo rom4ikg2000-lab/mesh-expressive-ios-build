@@ -629,7 +629,10 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         busy = true; error = nil; offline = false; defer { if refreshGeneration == generation { busy = false } }
         let date = Date(), id = String(student.id)
         if region.isGosuslugiProvider {
-            let startDate = Calendar.current.date(byAdding: .day, value: -60, to: date) ?? date
+            // ЕСИА отдаёт оценки по периодам: 60 дней теряют прошлую четверть.
+            let calendar = Calendar.current
+            let year = calendar.component(.year, from: date)
+            let startDate = calendar.date(from: DateComponents(year: calendar.component(.month, from: date) >= 9 ? year : year - 1, month: 9, day: 1)) ?? date
             let intervals = GosuslugiIntervalHelper.intervalIDs(from: startDate, to: date)
             var requests = [
                 EpguDatamartRequest(obj_type: "student_classes", student_id: id, interval_id: nil, hash: nil),
@@ -834,7 +837,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let session = sessionGeneration
         var request = URLRequest(url: url)
         if url.path.hasPrefix("/api/family/materials/") {
-            request.setValue("1", forHTTPHeaderField: "x-mes-globalroleid")
+            request.setValue(region.isCollege ? RegionRegistry.collegeRoleId : "1", forHTTPHeaderField: "x-mes-globalroleid")
             request.setValue(token, forHTTPHeaderField: "Auth-Token")
         }
         request.httpMethod = method
@@ -854,8 +857,9 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     func partnerLink(work: String, material: String, homework: Bool = false) async throws -> URL {
         guard let token else { throw AuthError.missingToken }
-        let base = URL(string: "https://school.mos.ru")!
-        var components = URLComponents(url: base.appendingPathComponent("api/ej/partners/v1/homeworks/launch"), resolvingAgainstBaseURL: false)!
+        let baseString = region.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let launchPath = region.isCollege ? "/api/profeducation/partners/v1/homeworks/launch" : "/api/ej/partners/v1/homeworks/launch"
+        guard let base = URL(string: baseString), var components = URLComponents(string: baseString + launchPath) else { throw AuthError.invalidResponse }
         components.queryItems = [URLQueryItem(name: "material_id", value: material), URLQueryItem(name: homework ? "homework_entry_id" : "work_id", value: work)]
         guard let url = components.url else { throw AuthError.invalidResponse }
         var request = URLRequest(url: url)
@@ -863,6 +867,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         request.setValue(token, forHTTPHeaderField: "Auth-Token")
         request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
         request.setValue("student", forHTTPHeaderField: "x-mes-role")
+        if region.isCollege { request.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId") }
         request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
         let (data, response) = try await URLSession.shared.data(for: request, delegate: PartnerRedirect())

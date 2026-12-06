@@ -28,15 +28,15 @@ targets:
         TARGETED_DEVICE_FAMILY: '1'
         # Без этих двух ключей в Info.plist не было CFBundleShortVersionString
         # и CFBundleVersion: подписывающие утилиты и App Store их требуют.
-        MARKETING_VERSION: '2.9.15'
-        CURRENT_PROJECT_VERSION: '52'
+        MARKETING_VERSION: '2.9.16'
+        CURRENT_PROJECT_VERSION: '53'
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
     info:
       path: MeshExpressive/Info.plist
       properties:
         CFBundleDevelopmentRegion: ru
-        MeshBuildTag: ios-audits1-20261206
+        MeshBuildTag: ios-blockers-20261206
         CFBundleLocalizations: [ru]
         CFBundleURLTypes:
           - CFBundleURLSchemes: [dnevnik-mes, diary-po, gosuslugi-school]

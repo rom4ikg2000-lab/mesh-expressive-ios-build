@@ -219,6 +219,19 @@ enum SecureStore {
         return token
     }
 
+    private func getJSON(_ url: URL, headers: [String: String] = [:]) async throws -> [String: Any] {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else {
+            throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthError.invalidResponse }
+        return object
+    }
+
     private func loginRegional(region: RegionConfig) async throws -> String {
         let state = try random()
         let scheme = region.deeplinkScheme
@@ -240,16 +253,40 @@ enum SecureStore {
             if !session.start() { continuation.resume(throwing: AuthError.invalidResponse) }
         }
         let params = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if let returnedState = params.first(where: { $0.name == "state" })?.value, returnedState != state {
-            throw AuthError.invalidState
+        if let error = params.first(where: { $0.name == "error" })?.value {
+            throw AuthError.serverDetail(0, error)
         }
-        guard let token = params.first(where: { ["token", "access_token", "mesh_access_token"].contains($0.name) })?.value,
-              !token.isEmpty else {
+        // state обязателен: без него callback может подсунуть любое приложение.
+        guard let returnedState = params.first(where: { $0.name == "state" })?.value,
+              returnedState == state else { throw AuthError.invalidState }
+
+        var token: String
+        if let code = params.first(where: { $0.name == "code" })?.value, !code.isEmpty {
+            // Как в Android: код меняется на токен через /v3/auth/token на хосте региона.
+            let apiBase = region.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            var tokenComponents = URLComponents(string: "\(apiBase)/v3/auth/token")!
+            tokenComponents.queryItems = [
+                URLQueryItem(name: "code", value: code),
+                URLQueryItem(name: "state", value: returnedState)
+            ]
+            guard let tokenURL = tokenComponents.url else { throw AuthError.invalidResponse }
+            let parsed = try await getJSON(tokenURL)
+            token = try saveResponse(parsed)
+            if let id = parsed["profile_id"] ?? (parsed["user_authentication_for_mobile_response"] as? [String: Any])?["profile_id"] {
+                try SecureStore.save("\(id)", key: "profile_id")
+            }
+        } else if let direct = params.first(where: { ["token", "access_token", "mesh_access_token"].contains($0.name) })?.value,
+                  !direct.isEmpty {
+            token = direct
+            try SecureStore.save(token, key: "mesh_token")
+            if let refresh = params.first(where: { ["refresh_token", "mesh_refresh_token"].contains($0.name) })?.value {
+                try SecureStore.save(refresh, key: "mesh_refresh")
+            }
+            if let id = params.first(where: { $0.name == "profile_id" })?.value {
+                try SecureStore.save(id, key: "profile_id")
+            }
+        } else {
             throw AuthError.missingToken
-        }
-        try SecureStore.save(token, key: "mesh_token")
-        if let refresh = params.first(where: { ["refresh_token", "mesh_refresh_token"].contains($0.name) })?.value {
-            try SecureStore.save(refresh, key: "mesh_refresh")
         }
         return token
     }

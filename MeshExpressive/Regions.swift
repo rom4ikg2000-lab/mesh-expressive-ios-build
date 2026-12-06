@@ -137,8 +137,13 @@ enum RegionRegistry {
         if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
             trimmed = "https://" + trimmed
         }
-        guard let url = URL(string: trimmed), let host = url.host, !host.isEmpty else { return nil }
-        let base = "https://\(host)"
+        guard var components = URLComponents(string: trimmed), let host = components.host, !host.isEmpty else { return nil }
+        components.path = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let path = components.path.isEmpty ? "" : "/" + components.path
+        // Раньше scheme/port/path терялись: работал только https://host:443 в корне.
+        let scheme = components.scheme ?? "https"
+        let port = components.port.map { ":\($0)" } ?? ""
+        let base = "\(scheme)://\(host)\(port)\(path)"
         return RegionConfig(
             rgn: customID,
             name: "Свой сервер (\(host))",

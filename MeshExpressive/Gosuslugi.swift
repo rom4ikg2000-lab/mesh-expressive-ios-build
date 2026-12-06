@@ -472,12 +472,12 @@ enum GosuslugiMapper {
         let rows = extractItems(from: responses, objType: "student_marks")
         return rows.enumerated().map { idx, row in
             let id = row["marks_id"]?.int64Value ?? row["object_id"]?.int64Value ?? Int64(idx + 1)
-            let value = row["mark_value_1"]?.stringValue ?? row["students_test"]?.stringValue
+            let value = row["mark_value1"]?.stringValue ?? row["mark_value_1"]?.stringValue ?? row["students_test"]?.stringValue
             return Mark(
                 id: id,
                 value: value,
                 subject_name: row["subject_name"]?.stringValue,
-                date: row["date"]?.stringValue ?? row["start_datetime"]?.stringValue,
+                date: row["mark_date"]?.stringValue ?? row["date"]?.stringValue ?? row["start_datetime"]?.stringValue,
                 control_form_name: row["work_kind"]?.stringValue ?? row["work_name"]?.stringValue,
                 weight: row["weight"]?.doubleValue ?? 1.0,
                 subject_id: row["subject_id"]?.int64Value
@@ -485,10 +485,18 @@ enum GosuslugiMapper {
         }
     }
 
+    /// ЕСИА часто кладёт поля не в саму строку, а во вложенный массив student[].
+    private static func epguRow(_ row: [String: AnyCodableValue]) -> [String: AnyCodableValue] {
+        if let nested = row["student"]?.arrayValue?.first {
+            return row.merging(nested) { _, nestedValue in nestedValue }
+        }
+        return row
+    }
+
     static func mapSubjects(from responses: [EpguDatamartResponse], marks: [Mark]) -> [SubjectAverage] {
-        let stats = extractItems(from: responses, objType: "student_statsubject")
-        let pmarks = extractItems(from: responses, objType: "student_pmarks")
-        let ymarks = extractItems(from: responses, objType: "student_ymarks")
+        let stats = extractItems(from: responses, objType: "student_statsubject").map(epguRow)
+        let pmarks = extractItems(from: responses, objType: "student_pmarks").map(epguRow)
+        let ymarks = extractItems(from: responses, objType: "student_ymarks").map(epguRow)
         var names = Set<String>()
         marks.compactMap(\.subject_name).forEach { names.insert($0) }
         stats.compactMap { $0["subject_name"]?.stringValue }.forEach { names.insert($0) }

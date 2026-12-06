@@ -99,7 +99,9 @@ struct HomeworkMaterialsView: View {
             if let id = homework.homework_entry_student_id { row["homework_entry_student_id"] = id }
             return row
         }
-        let url = URL(string: "https://school.mos.ru/api/family/materials/v1/additional_materials")!
+        let base = diary.region.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let path = RegionRegistry.rewritePath("/api/family/materials/v1/additional_materials", for: diary.region)
+        guard let url = URL(string: base + path) else { throw AuthError.invalidResponse }
         let data = try await diary.schoolData(url, method: "POST", body: ["materials": items])
         return try JSONDecoder().decode(MaterialResponse.self, from: data).additional_materials.flatMap { $0.material_groups ?? [] }
     }
