@@ -198,8 +198,13 @@ struct ProfileView: View {
 
                 Button("Проверить обновления") {
                     Task {
-                        if let release = await UpdateChecker.check() { pendingUpdate = release }
-                        else { updateMessage = "Обновлений нет — у вас последняя сборка (\(UpdateChecker.currentVersion))." }
+                        switch await UpdateChecker.checkDetailed() {
+                        case .success(let release):
+                            if let release { pendingUpdate = release }
+                            else { updateMessage = "Обновлений нет — у вас последняя сборка (\(UpdateChecker.currentVersion))." }
+                        case .failure:
+                            updateMessage = "Не удалось проверить обновления. Проверьте соединение и попробуйте ещё раз."
+                        }
                     }
                 }
                 .buttonStyle(ExpressiveBounceButtonStyle())

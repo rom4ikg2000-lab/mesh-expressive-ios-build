@@ -7,12 +7,36 @@ private func capitalizedFirst(_ text: String) -> String {
     return String(first).uppercased() + String(text.dropFirst())
 }
 
+private enum CaptionFormatters {
+    static let short = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "d MMM"
+        return f
+    }()
+    static let weekday = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "EEEE, d MMMM"
+        return f
+    }()
+    static let full = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "EEEE, d MMMM yyyy"
+        return f
+    }()
+}
+
 private func dayCaption(_ date: Date, pattern: String) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "ru_RU")
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.dateFormat = pattern
-    return formatter.string(from: date)
+    switch pattern {
+    case "d MMM": return CaptionFormatters.short.string(from: date)
+    case "EEEE, d MMMM": return CaptionFormatters.weekday.string(from: date)
+    default: return CaptionFormatters.full.string(from: date)
+    }
 }
 
 private struct WeekHeader: View {
@@ -157,8 +181,7 @@ struct WeeklyScheduleView: View {
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .expressiveListStyle()
         }
         .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Расписание")
@@ -240,8 +263,7 @@ struct HomeworkListView: View {
                     homeworkSections
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .expressiveListStyle()
         }
         .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Задания")

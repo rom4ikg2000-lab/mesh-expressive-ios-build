@@ -575,6 +575,7 @@ enum GosuslugiMapper {
 extension Diary {
     func gosuslugiRequest(_ path: String, method: String = "GET", body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
         guard let token else { throw AuthError.missingToken }
+        let session = currentSessionGeneration
         let url = URL(string: "https://www.gosuslugi.ru/" + path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))!
         var req = URLRequest(url: url)
         req.httpMethod = method
@@ -589,11 +590,13 @@ extension Diary {
         var (data, response) = try await readSession.data(for: req)
         if (response as? HTTPURLResponse)?.statusCode == 401 {
             let newToken = try await gosuslugiAuth.refreshSession()
+            guard session == currentSessionGeneration else { throw CancellationError() }
             self.token = newToken
             req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
             let newSid = SecureStore.load("epgu_session_id") ?? sid
             req.setValue("u=\(uid); sp_session=\(newSid); acc_t=\(newToken)", forHTTPHeaderField: "Cookie")
             (data, response) = try await readSession.data(for: req)
+            guard session == currentSessionGeneration else { throw CancellationError() }
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }

@@ -197,12 +197,25 @@ struct ClassRankDetail: Decodable {
 }
 struct GameProfile: Decodable { let id: Int64?; let gamificationId: String?; let firstName: String?; let lastName: String?; let balance: Int?; let spentPoints: Int?; let level: Int?; let points: Int?; let nextLevelXp: Int? }
 struct Payload<T: Decodable>: Decodable { let payload: [T]? }
+private enum ReadableDateFormatters {
+    static let input: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    static let output: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "d MMMM yyyy"
+        return f
+    }()
+}
+
 func readableDate(_ raw: String) -> String {
     let prefix = String(raw.prefix(10))
-    let input = DateFormatter(); input.locale = Locale(identifier: "en_US_POSIX"); input.dateFormat = "yyyy-MM-dd"
-    guard let day = input.date(from: prefix) else { return raw }
-    let output = DateFormatter(); output.locale = Locale(identifier: "ru_RU"); output.dateFormat = "d MMMM yyyy"
-    let date = output.string(from: day)
+    guard let day = ReadableDateFormatters.input.date(from: prefix) else { return raw }
+    let date = ReadableDateFormatters.output.string(from: day)
     if raw.count >= 16 { return date + ", " + String(raw.dropFirst(11).prefix(5)) }
     return date
 }
@@ -339,14 +352,26 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
                 token = try await auth.login(region: region)
             }
             profileID = SecureStore.load("profile_id") ?? "0"
-            try await loadProfile()
+            do { try await loadProfile() }
+            catch {
+                // Полупрофиль — не авторизация: убираем токен, иначе UI считает
+                // пользователя вошедшим, хотя student == nil.
+                self.token = nil
+                SecureStore.delete("mesh_token")
+                throw error
+            }
         }
         catch { self.error = error.localizedDescription }
     }
 
     func loginWithManualToken(_ raw: String) async {
         busy = true; error = nil; defer { busy = false }
-        do { token = try auth.saveManualToken(raw); profileID = SecureStore.load("profile_id") ?? "0"; try await loadProfile() }
+        do {
+            token = try auth.saveManualToken(raw)
+            profileID = SecureStore.load("profile_id") ?? "0"
+            do { try await loadProfile() }
+            catch { self.token = nil; SecureStore.delete("mesh_token"); throw error }
+        }
         catch { self.error = error.localizedDescription }
     }
     func logout() {
@@ -357,7 +382,11 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         sessionGeneration += 1
         refreshGeneration += 1
         refreshTask?.cancel(); refreshTask = nil
-        for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret", "client_stamp", "epgu_access_token", "epgu_refresh_token", "epgu_session_id", "epgu_user_id", "epgu_client_secret", "epgu_time_marker"] { SecureStore.delete(key) }
+        for key in ["mesh_token", "profile_id", "mesh_refresh", "mos_refresh", "client_id", "client_secret", "client_stamp", "epgu_access_token", "epgu_refresh_token", "epgu_session_id", "epgu_user_id", "epgu_device_id", "epgu_client_secret", "epgu_time_marker", "mesh_skipped_release"] { SecureStore.delete(key) }
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("mesh.notify.") || key.hasPrefix("mesh.lastNotificationPoll") {
+            defaults.removeObject(forKey: key)
+        }
         try? FileManager.default.removeItem(at: cacheDirectory)
         try? FileManager.default.removeItem(at: portfolioCacheDirectory)
         token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; corePeriods = []; selectedPeriodID = nil; vacations = []; vacationsLoading = false; vacationsError = nil; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; gameProfile = nil; servicesErrors = [:]; error = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; offline = false; busy = false
@@ -367,7 +396,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let sortedItems = components?.queryItems?.sorted { ($0.name, $0.value ?? "") < ($1.name, $1.value ?? "") }
         components?.queryItems = sortedItems
-        let identity = (url.path.hasSuffix("/profile") ? "profile" : profileID) + "|" + (components?.string ?? url.absoluteString)
+        let identity = "\(region.id)|\(profileID)|" + (url.path.hasSuffix("/profile") ? "profile|" : "") + (components?.string ?? url.absoluteString)
         let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
         return cacheDirectory.appendingPathComponent(digest)
     }
@@ -376,7 +405,13 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         // на диск синхронно в главном потоке и подвешивал интерфейс на прокрутке.
         let directory = cacheDirectory
         let file = cacheURL(url)
-        Task.detached(priority: .utility) {
+        let generation = sessionGeneration
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            // Выход из аккаунта или смена профиля отменяют отложенную запись:
+            // иначе кэш старого ученика воскресает после удаления каталога.
+            let valid = await MainActor.run { self.sessionGeneration == generation && self.token != nil }
+            guard valid else { return }
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
                 try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -484,6 +519,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard session == sessionGeneration else { throw CancellationError() }
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         let decoded = try JSONDecoder().decode(T.self, from: data)
+        offline = false
         cache(data, for: url)
         return decoded
     }

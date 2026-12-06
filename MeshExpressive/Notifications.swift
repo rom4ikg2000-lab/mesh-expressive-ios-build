@@ -210,6 +210,11 @@ extension Diary {
     func pollNotificationsAndChanges() async -> Int {
         let prefs = NotificationPreferences.load()
         guard prefs.enabled, let student, !notificationPollActive else { return 0 }
+        // Возврат из фона не должен дёргать API каждый раз: минимум 15 минут.
+        let lastPollKey = "mesh.lastNotificationPoll"
+        let now = Date().timeIntervalSince1970
+        if now - UserDefaults.standard.double(forKey: lastPollKey) < 15 * 60 { return 0 }
+        UserDefaults.standard.set(now, forKey: lastPollKey)
         guard !NotificationCenterHelper.isQuietHour(prefs: prefs) else { return 0 }
         notificationPollActive = true
         defer { notificationPollActive = false }

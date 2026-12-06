@@ -5,6 +5,9 @@ import UIKit
 /// овальная, приподнята над низом экрана, активная вкладка подсвечена капсулой.
 struct ExpressiveTabBar: View {
     @Binding var selected: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
     private let items: [(title: String, icon: String)] = [
         ("Главная", "house.fill"),
@@ -20,7 +23,7 @@ struct ExpressiveTabBar: View {
                 let item = items[index]
                 Button {
                     guard selected != index else { return }
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.76)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.76)) {
                         selected = index
                     }
                     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
@@ -33,10 +36,10 @@ struct ExpressiveTabBar: View {
                             .lineLimit(1)
                     }
                     .frame(width: 62, height: 46)
-                    .foregroundStyle(selected == index ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected == index ? palette.primary : Color.secondary)
                     .background(
                         Capsule()
-                            .fill(selected == index ? Color.accentColor.opacity(0.16) : Color.clear)
+                            .fill(selected == index ? palette.primary.opacity(0.16) : Color.clear)
                     )
                     .contentShape(Capsule())
                 }

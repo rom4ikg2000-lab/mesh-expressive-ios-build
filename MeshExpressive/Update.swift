@@ -181,9 +181,18 @@ enum UpdateChecker {
 
     /// Возвращает релиз, о котором стоит сообщить, или nil.
     static func check() async -> AppRelease? {
-        guard let release = try? await latest(), isNewer(release) else { return nil }
-        guard release.tag_name != skippedTag else { return nil }
-        return release
+        try? await checkDetailed().get()
+    }
+
+    /// Отдельный результат, чтобы сетевой сбой не превращался в «обновлений нет».
+    static func checkDetailed() async -> Result<AppRelease?, Error> {
+        do {
+            guard let release = try await latest() else { return .success(nil) }
+            guard isNewer(release), release.tag_name != skippedTag else { return .success(nil) }
+            return .success(release)
+        } catch {
+            return .failure(error)
+        }
     }
 }
 

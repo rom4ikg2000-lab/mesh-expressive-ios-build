@@ -170,10 +170,11 @@ struct Cookie7Shape: Shape {
 }
 
 struct ExpressiveBounceButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .animation(.spring(response: 0.28, dampingFraction: 0.6), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 
@@ -190,6 +191,7 @@ struct ExpressiveMarkPlaque: View {
                 .foregroundStyle(colors.fg)
                 .frame(width: 40, height: 40)
                 .background(colors.bg, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("Оценка \(value ?? "—")\(weight.map { $0 > 1 ? ", вес \($0)" : "" } ?? "")")
             if let weight, weight > 1.0 {
                 Text(weight == floor(weight) ? "\(Int(weight))" : String(format: "%.1f", weight))
                     .font(.system(size: 9, weight: .bold))
