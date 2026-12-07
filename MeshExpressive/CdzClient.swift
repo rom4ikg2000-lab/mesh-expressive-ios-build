@@ -127,9 +127,10 @@ actor CdzClient {
         request.setValue(pageURL, forHTTPHeaderField: "Referer")
         request.setValue(cookies.header, forHTTPHeaderField: "Cookie")
         let (data, response) = try await session.data(for: request)
-        cookies.update(from: response)
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        cookies.update(from: http)
         cookies.save()
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        guard (200...299).contains(http.statusCode) else {
             throw AuthError.server((response as? HTTPURLResponse)?.statusCode ?? 0)
         }
         let next = Self.parseToken(data) ?? token
@@ -174,8 +175,9 @@ actor CdzClient {
         var request = URLRequest(url: url)
         headers(pageURL: pageURL).forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         let (data, response) = try await session.data(for: request)
-        cookies.update(from: response)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        cookies.update(from: http)
+        guard (200...299).contains(http.statusCode) else {
             throw AuthError.serverDetail((response as? HTTPURLResponse)?.statusCode ?? 0, String(data: data, encoding: .utf8) ?? "")
         }
         return data
