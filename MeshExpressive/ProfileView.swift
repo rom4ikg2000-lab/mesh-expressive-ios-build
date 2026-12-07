@@ -38,7 +38,7 @@ struct ProfileView: View {
                         SoftSkillsView(diary: diary)
                     }
                     tile("Посещаемость", subtitle: "Пропуски и опоздания", icon: "checkmark.circle", tint: .green) {
-                        AttendanceView()
+                        AttendanceScreen()
                     }
                     tile("Проходы", subtitle: "Время входа и выхода", icon: "door.left.hand.open", tint: .teal) {
                         VisitsView()
@@ -52,7 +52,7 @@ struct ProfileView: View {
                     tile("Лента событий", subtitle: "Оценки, задания, комментарии", icon: "bell", tint: .orange) { EventsFeedView() }
                     tile("Портфолио", subtitle: "Достижения и олимпиады", icon: "trophy", tint: .yellow) { PortfolioView() }
                     tile("Одноклассники", subtitle: "Список класса", icon: "person.3", tint: .blue) { ClassmatesView() }
-                    tile("Рейтинг", subtitle: "Место в классе", icon: "chart.bar", tint: .indigo) { RankView() }
+                    tile("Рейтинг", subtitle: "Место в классе", icon: "chart.bar", tint: .indigo) { RankOverviewView() }
                     tile("Подарки", subtitle: "И звёзды", icon: "gift", tint: .pink) { GiftsView() }
                     tile("Уровень", subtitle: "Звёзды и награды", icon: "star.circle", tint: .orange) { GameProfileView() }
                     tile("Питание", subtitle: "Баланс и заказы", icon: "fork.knife", tint: .green) { MealsView() }
