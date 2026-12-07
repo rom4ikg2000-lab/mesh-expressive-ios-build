@@ -20,6 +20,9 @@ struct ProfileView: View {
                     tile("ЦДЗ", subtitle: "Проверочные и тесты", icon: "checklist", tint: .green) {
                         CdzEntryView()
                     }
+                    tile("Электронная тетрадь", subtitle: "Работы и файлы", icon: "book.closed", tint: .blue) {
+                        WorkbookView()
+                    }
                     if diary.region.isCollege {
                         tile("Зачётная книжка", subtitle: "СПО", icon: "book.closed", tint: palette.primary) {
                             GradebookView(diary: diary)

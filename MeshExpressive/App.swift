@@ -1387,7 +1387,23 @@ struct SubjectDetail: View {
                 if let loadError { Text(loadError).foregroundStyle(.red) }
                 else if fetchedMarks == nil { ProgressView() }
                 else if relevantMarks.isEmpty { Text("Оценки не найдены за выбранный период.").foregroundStyle(.secondary) }
-                ForEach(relevantMarks) { mark in HStack { Text(mark.value ?? "—").bold(); Spacer(); Text(mark.date.map(readableDate) ?? "").foregroundStyle(.secondary) } }
+                ForEach(relevantMarks) { mark in
+                    NavigationLink {
+                        MarkDetailView(markID: mark.id, fallback: mark)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(mark.value ?? "-").bold().foregroundStyle(mark.value == "5" ? .green : (mark.value == "4" ? .blue : .primary))
+                            if let form = mark.control_form_name, !form.isEmpty {
+                                Text(form).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            if let weight = mark.weight {
+                                Text("вес \(String(format: "%.1f", weight))").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Text(mark.date.map(readableDate) ?? "").foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
             Section("Калькулятор") {
                 if fetchedMarks != nil {
