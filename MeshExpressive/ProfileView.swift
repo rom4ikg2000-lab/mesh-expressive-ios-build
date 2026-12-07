@@ -53,6 +53,7 @@ struct ProfileView: View {
                     tile("Портфолио", subtitle: "Достижения и олимпиады", icon: "trophy", tint: .yellow) { PortfolioView() }
                     tile("Одноклассники", subtitle: "Список класса", icon: "person.3", tint: .blue) { ClassmatesView() }
                     tile("Рейтинг", subtitle: "Место в классе", icon: "chart.bar", tint: .indigo) { RankOverviewView() }
+                    tile("Кружки", subtitle: "Мои и каталог", icon: "figure.gymnastics", tint: .mint) { CirclesScreen() }
                     tile("Подарки", subtitle: "И звёзды", icon: "gift", tint: .pink) { GiftsView() }
                     tile("Уровень", subtitle: "Звёзды и награды", icon: "star.circle", tint: .orange) { GameProfileView() }
                     tile("Питание", subtitle: "Баланс и заказы", icon: "fork.knife", tint: .green) { MealsView() }
