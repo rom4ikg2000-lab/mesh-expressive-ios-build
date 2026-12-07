@@ -83,16 +83,28 @@ struct ProfileView: View {
                 .frame(height: 74)
 
                 HStack(spacing: 14) {
-                    Circle()
-                        .fill(.white.opacity(0.22))
-                        .frame(width: 66, height: 66)
-                        .overlay {
-                            Text(initials)
-                                .font(.title3.bold())
-                                .foregroundStyle(.white)
-                        }
-                        .overlay { Circle().stroke(.white.opacity(0.5), lineWidth: 1) }
-                        .offset(y: 22)
+                    NavigationLink { AvatarSettingsView() } label: {
+                        Circle()
+                            .fill(.white.opacity(0.22))
+                            .frame(width: 66, height: 66)
+                            .overlay {
+                                Text(initials)
+                                    .font(.title3.bold())
+                                    .foregroundStyle(.white)
+                            }
+                            .overlay { Circle().stroke(.white.opacity(0.5), lineWidth: 1) }
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: "camera.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 20, height: 20)
+                                    .background(palette.primary, in: Circle())
+                                    .overlay { Circle().stroke(.white, lineWidth: 1.5) }
+                            }
+                            .offset(y: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Изменить аватар")
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(diary.student?.title ?? "Ученик")
