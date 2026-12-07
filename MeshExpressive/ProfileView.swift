@@ -189,6 +189,12 @@ struct ProfileView: View {
             NavigationLink("Настройки и уведомления") { SettingsView() }
                 .font(.subheadline)
 
+            NavigationLink("Внешний вид и обои") { AppearanceSettingsView() }
+                .font(.subheadline)
+
+            NavigationLink("Главный экран и поиск") { NavigationSettingsView() }
+                .font(.subheadline)
+
             NavigationLink("ИИ-помощник для ЦДЗ") { AiSettingsView() }
                 .font(.subheadline)
 
