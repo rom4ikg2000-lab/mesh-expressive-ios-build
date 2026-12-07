@@ -1097,75 +1097,7 @@ struct ContentView: View {
                         .tabItem { Label("Уроки", systemImage: "calendar") }.tag(1)
                     NavigationStack { HomeworkListView() }
                         .tabItem { Label("Задания", systemImage: "checklist") }.tag(2)
-                    NavigationStack {
-                        List {
-                            if !diary.studyPeriods.isEmpty {
-                                Section {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 8) {
-                                            ForEach(diary.studyPeriods) { period in
-                                                let chosen = diary.selectedPeriod?.id == period.id
-                                                Button { diary.selectedPeriodID = period.id } label: {
-                                                    Text(period.shortTitle)
-                                                        .font(.caption.weight(.semibold))
-                                                        .padding(.horizontal, 14)
-                                                        .padding(.vertical, 8)
-                                                        .foregroundStyle(chosen ? Color.white : Color.secondary)
-                                                        .background(chosen ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
-                                                }
-                                                .buttonStyle(.plain)
-                                                .accessibilityAddTraits(chosen ? [.isSelected] : [])
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if !diary.scopedSubjects.isEmpty {
-                                Section(diary.selectedPeriod?.title ?? "Предметы") {
-                                    ForEach(diary.scopedSubjects) { scoped in
-                                        NavigationLink {
-                                            SubjectDetail(subject: scoped.subject, period: diary.selectedPeriod)
-                                        } label: {
-                                            HStack {
-                                                Text(scoped.subject.subject_name ?? "Предмет")
-                                                Spacer()
-                                                if let final = scoped.finalMark {
-                                                    Text("Итог: \(final)")
-                                                        .font(.caption.bold())
-                                                        .padding(.horizontal, 7)
-                                                        .padding(.vertical, 2)
-                                                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                                        .foregroundStyle(Color.accentColor)
-                                                }
-                                                Text(scoped.averageText).foregroundStyle(.secondary).monospacedDigit()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            let recentMarks: [Mark] = {
-                                guard let p = diary.selectedPeriod, !p.startDate.isEmpty, !p.endDate.isEmpty else { return diary.marks }
-                                return diary.marks.filter {
-                                    let d = StudyPeriodResolver.normalizeDate($0.date)
-                                    return !d.isEmpty && d >= p.startDate && d <= p.endDate
-                                }
-                            }()
-                            Section("Последние оценки") {
-                                if recentMarks.isEmpty {
-                                    Text("Оценок за выбранный период нет.").foregroundStyle(.secondary)
-                                }
-                                ForEach(recentMarks) { mark in
-                                    HStack(spacing: 12) {
-                                        ExpressiveMarkPlaque(value: mark.value, weight: mark.weight)
-                                        VStack(alignment: .leading) {
-                                            Text(mark.subject_name ?? "Предмет")
-                                            Text([mark.date.map(readableDate), mark.control_form_name].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }.expressiveListStyle().navigationTitle("Оценки").refreshable { await diary.refresh() }
-                    }.tabItem { Label("Оценки", systemImage: "star.fill") }.tag(3)
+                    NavigationStack { MarksScreen() }.tabItem { Label("Оценки", systemImage: "star.fill") }.tag(3)
                     NavigationStack {
                         ProfileView(pendingUpdate: $pendingUpdate, updateMessage: $updateMessage)
                     }.tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
