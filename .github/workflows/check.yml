@@ -1,5 +1,6 @@
 name: Check iOS build environment
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
 jobs:
   check:
     runs-on: macos-15
