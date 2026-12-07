@@ -1024,9 +1024,9 @@ struct ContentView: View {
                 showOnboarding = true
             }
         }
-        .onChange(of: diary.token) { _ in
+        .onChange(of: diary.token) { newValue in
             // Тур показываем после первого успешного входа, а не на экране логина.
-            if OnboardingState.shouldPresent(state: OnboardingState.load(), hasToken: diary.token != nil) {
+            if OnboardingState.shouldPresent(state: OnboardingState.load(), hasToken: newValue != nil) {
                 showOnboarding = true
             }
         }

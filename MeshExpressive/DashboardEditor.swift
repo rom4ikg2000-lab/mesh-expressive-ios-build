@@ -67,7 +67,7 @@ struct DashboardLayout: Codable, Equatable {
     func isVisible(_ block: DashboardBlock) -> Bool { !hidden.contains(block) }
 
     func visible(college: Bool) -> [DashboardBlock] {
-        order.filter { isVisible($0) && (!collegeOnly || college) }
+        order.filter { isVisible($0) && (!$0.collegeOnly || college) }
     }
 
     mutating func move(_ block: DashboardBlock, by offset: Int) {

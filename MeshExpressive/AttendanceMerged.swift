@@ -267,5 +267,8 @@ struct AttendanceScreen: View {
 }
 
 extension Optional where Wrapped == String {
-    var attendanceNonEmpty: String? { (self?.isEmpty ?? true) ? nil : self }
+    var attendanceNonEmpty: String? {
+        guard let self else { return nil }
+        return self.isEmpty ? nil : self
+    }
 }

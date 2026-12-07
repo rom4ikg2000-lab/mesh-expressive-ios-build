@@ -382,7 +382,7 @@ struct GradebookView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: selectedCategory) { _ in
+                .onChange(of: selectedCategory) { _value in
                     selectedSemesterId = nil
                     Task { await loadAttestation() }
                 }

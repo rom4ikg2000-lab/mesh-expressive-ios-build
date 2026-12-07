@@ -273,7 +273,7 @@ struct SnowfallOverlay: View {
                 lastTick = Date()
                 field = Snowfield(mode: settings.mode, width: proxy.size.width, height: proxy.size.height, density: scale)
             }
-            .onChange(of: settings.mode) { _ in
+            .onChange(of: settings.mode) { _value in
                 field = Snowfield(mode: settings.mode, width: proxy.size.width, height: proxy.size.height, density: scale)
             }
         }

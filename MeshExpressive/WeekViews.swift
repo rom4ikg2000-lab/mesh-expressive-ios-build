@@ -97,7 +97,7 @@ private struct WeekHeader: View {
                     .datePickerStyle(.graphical)
                     .padding()
                     .environment(\.locale, Locale(identifier: "ru_RU"))
-                    .onChange(of: day) { _ in showCalendar = false }
+                    .onChange(of: day) { _value in showCalendar = false }
                     .navigationTitle("Перейти к дате")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Готово") { showCalendar = false } }

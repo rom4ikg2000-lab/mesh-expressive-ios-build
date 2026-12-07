@@ -36,7 +36,7 @@ struct DiaryDatePicker: View {
             DatePicker("Дата", selection: $selection, displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
-                .onChange(of: selection) { _ in expanded = false }
+                .onChange(of: selection) { _value in expanded = false }
         } label: {
             LabeledContent("Дата", value: selection.formatted(
                 Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "ru_RU"))
