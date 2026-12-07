@@ -197,6 +197,7 @@ struct AppearanceSettingsView: View {
 
             Section {
                 NavigationLink("Снегопад и дождь") { SnowSettingsView() }
+                NavigationLink("Палитра из акцента (HCT)") { HctPaletteSettingsView() }
             } header: {
                 Text("Атмосфера")
             } footer: {
