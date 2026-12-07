@@ -104,6 +104,7 @@ struct CdzSolveView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var confirmFinish = false
+    @State private var showAi = false
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
     var body: some View {
@@ -137,9 +138,25 @@ struct CdzSolveView: View {
         .navigationTitle("Задание \(model.current + 1) из \(max(model.tasks.count, 1))")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    showAi = true
+                } label: {
+                    Image(systemName: "sparkles")
+                }
+                .disabled(model.phase != .game || model.currentTask == nil)
+                .accessibilityLabel("Решить с ИИ")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Завершить", role: .destructive) { confirmFinish = true }
                     .disabled(model.phase != .game || model.busy)
+            }
+        }
+        .sheet(isPresented: $showAi) {
+            if let task = model.currentTask {
+                CdzAiAssistantSheet(task: task) { json in
+                    model.update(task.id, answer: json)
+                }
             }
         }
         .confirmationDialog("Завершить попытку?", isPresented: $confirmFinish, titleVisibility: .visible) {

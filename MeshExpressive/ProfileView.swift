@@ -189,6 +189,9 @@ struct ProfileView: View {
             NavigationLink("Настройки и уведомления") { SettingsView() }
                 .font(.subheadline)
 
+            NavigationLink("ИИ-помощник для ЦДЗ") { AiSettingsView() }
+                .font(.subheadline)
+
             if let error = diary.error { Text(error).font(.caption).foregroundStyle(.red) }
             if diary.offline {
                 Label("Нет сети — показаны сохранённые данные", systemImage: "wifi.slash")
