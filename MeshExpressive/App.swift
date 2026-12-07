@@ -1402,7 +1402,7 @@ struct SubjectDetail: View {
             }
             Section("Калькулятор") {
                 if fetchedMarks != nil {
-                    NavigationLink("Смоделировать оценки") { GradeSimulationView(marks: relevantMarks) }
+                    NavigationLink("Смоделировать оценки") { GradeSimulationView(marks: relevantMarks, subject: subject) }
                 }
                 Stepper("Цель: \(target, specifier: "%.1f")", value: $target, in: 2.0...4.9, step: 0.1)
                 Text(projection).font(.subheadline).foregroundStyle(.secondary)
