@@ -278,6 +278,9 @@ extension Diary {
             }
         }
         defaults.set(NotificationCenterHelper.buildSnapshot(from: grades), forKey: scope + ".grades")
+        // Разбор оценок по правилам Android-версии (точки, «2. → 5*», дельта
+        // среднего, итоговые, истекающие точки) — отдельным движком.
+        delivered += await pollMarksNotifications()
         return delivered
     }
 }
@@ -345,6 +348,11 @@ struct SettingsView: View {
                     }
 
                 if prefs.enabled {
+                    NavigationLink {
+                        MarksNotifySettingsView()
+                    } label: {
+                        LabeledContent("Точки, исправления, средний балл")
+                    }
                     Toggle("Новые оценки", isOn: $prefs.marks)
                     Toggle("Итоговые оценки", isOn: $prefs.finalMarks)
                     Toggle("Дни рождения одноклассников", isOn: $prefs.birthdays)
