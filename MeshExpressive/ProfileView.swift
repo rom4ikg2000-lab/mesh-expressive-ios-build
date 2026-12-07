@@ -201,6 +201,15 @@ struct ProfileView: View {
             NavigationLink("Обучение и тур по приложению") { OnboardingSettingsView() }
                 .font(.subheadline)
 
+            NavigationLink("Сборки и обновления") { ReleasesView() }
+                .font(.subheadline)
+
+            NavigationLink("Память и кеш") { StorageSettingsView() }
+                .font(.subheadline)
+
+            NavigationLink("Диагностика сети") { NetworkDiagnosticsView() }
+                .font(.subheadline)
+
             NavigationLink("ИИ-помощник для ЦДЗ") { AiSettingsView() }
                 .font(.subheadline)
 
