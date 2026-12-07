@@ -1105,6 +1105,8 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 88) }
             ExpressiveTabBar(selected: $selectedTab)
                 .padding(.bottom, 12)
+            SearchFab { selectedTab = 0 }
+                .environmentObject(diary)
             if diary.sessionExpired {
                 SessionExpiredOverlay()
                     .environmentObject(diary)

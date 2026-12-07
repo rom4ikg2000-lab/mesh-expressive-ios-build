@@ -9,13 +9,11 @@ struct ExpressiveTabBar: View {
     @Environment(\.colorScheme) private var colorScheme
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
-    private let items: [(title: String, icon: String)] = [
-        ("Главная", "house.fill"),
-        ("Уроки", "calendar"),
-        ("Задания", "checklist"),
-        ("Оценки", "star.fill"),
-        ("Профиль", "person.fill")
-    ]
+    /// Вкладки панели: те же пять разделов, что и в основном TabView.
+    private var items: [(title: String, icon: String)] {
+        let tabs: [MeshTab] = [.dashboard, .schedule, .homework, .marks, .profile]
+        return tabs.map { ($0.title, $0.icon) }
+    }
 
     var body: some View {
         HStack(spacing: 2) {
