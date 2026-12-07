@@ -94,7 +94,7 @@ enum MeshTab: String, CaseIterable, Identifiable, Codable {
 
 // MARK: - Стиль панели
 
-enum DockStyle: String, CaseIterable, Identifiable {
+enum DockStyle: String, CaseIterable, Identifiable, Codable {
     case floating
     case compact
     case minimal

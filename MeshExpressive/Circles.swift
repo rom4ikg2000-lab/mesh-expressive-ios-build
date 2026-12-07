@@ -20,7 +20,7 @@ struct CirclePlaceService: Decodable { let placeServiceId: Int64?; let name: Str
 struct CirclePayment: Decodable { let sumPerPeriod, sumPerLesson: Double? }
 struct CircleSlot: Decodable { let volume, volumeUsed: Int? }
 
-struct CircleItem: Decodable, Identifiable, Hashable {
+struct CircleItem: Decodable, Identifiable {
     let serviceId: Int64
     let isOpen: Bool?
     let classificatorName: String?

@@ -1264,7 +1264,6 @@ struct VisitsView: View {
 struct MealsView: View {
     var body: some View { MealsScreen() }
 }
-}
 struct PortfolioView: View {
     @EnvironmentObject var diary: Diary
     var body: some View {
