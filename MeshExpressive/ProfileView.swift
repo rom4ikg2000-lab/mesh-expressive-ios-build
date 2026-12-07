@@ -43,6 +43,7 @@ struct ProfileView: View {
                     tile(diary.region.isCollege ? "Студенческий" : "Карточка", subtitle: "Ученика и QR", icon: "person.text.rectangle", tint: palette.primary) {
                         StudentCardView()
                     }
+                    tile("Лента событий", subtitle: "Оценки, задания, комментарии", icon: "bell", tint: .orange) { EventsFeedView() }
                     tile("Портфолио", subtitle: "Достижения и олимпиады", icon: "trophy", tint: .yellow) { PortfolioView() }
                     tile("Одноклассники", subtitle: "Список класса", icon: "person.3", tint: .blue) { ClassmatesView() }
                     tile("Рейтинг", subtitle: "Место в классе", icon: "chart.bar", tint: .indigo) { RankView() }
