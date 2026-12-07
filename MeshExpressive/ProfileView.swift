@@ -56,7 +56,7 @@ struct ProfileView: View {
                     tile("Кружки", subtitle: "Мои и каталог", icon: "figure.gymnastics", tint: .mint) { CirclesScreen() }
                     tile("Подарки", subtitle: "И звёзды", icon: "gift", tint: .pink) { GiftsView() }
                     tile("Уровень", subtitle: "Звёзды и награды", icon: "star.circle", tint: .orange) { GameProfileView() }
-                    tile("Питание", subtitle: "Баланс и заказы", icon: "fork.knife", tint: .green) { MealsView() }
+                    tile("Питание", subtitle: "Баланс и заказы", icon: "fork.knife", tint: .green) { MealsScreen() }
                 }
 
                 settingsCard

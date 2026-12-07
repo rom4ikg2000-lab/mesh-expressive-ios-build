@@ -1300,19 +1300,11 @@ struct VisitsView: View {
         }.expressiveListStyle().navigationTitle("Проходы").task { await diary.refreshServices(section: "visits") }.refreshable { await diary.refreshServices(section: "visits") }
     }
 }
+// Полноценный экран питания живёт в Meals.swift (MealsScreen); старый
+// список оставлен как обёртка, чтобы не ломать существующие переходы.
 struct MealsView: View {
-    @EnvironmentObject var diary: Diary
-    var body: some View {
-        List {
-            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["meals"] { Text(error).foregroundStyle(.red) }
-            if let balance = diary.mealBalance?.balance { LabeledContent("Баланс", value: String(format: "%.2f ₽", Double(balance) / 100)) }
-            if let limit = diary.mealBalance?.expenseConstraints?.expenseDayLimit { LabeledContent("Лимит в день", value: String(format: "%.2f ₽", limit)) }
-            Section("Покупки") {
-                if let error = diary.servicesErrors["orders"] { Text(error).foregroundStyle(.red) }
-                ForEach(diary.mealOrders) { order in VStack(alignment: .leading, spacing: 4) { Text(order.items?.first?.complex?.name ?? order.items?.first?.dish?.name ?? "Покупка"); if let amount = order.price ?? order.totalPrice { Text(String(format: "%.2f ₽", Double(amount) / 100)).foregroundStyle(.secondary) }; if let date = order.createdAt { Text(readableDate(date)).font(.caption).foregroundStyle(.secondary) } } }
-            }
-        }.expressiveListStyle().navigationTitle("Питание").task { await diary.refreshServices(section: "meals") }.refreshable { await diary.refreshServices(section: "meals") }
-    }
+    var body: some View { MealsScreen() }
+}
 }
 struct PortfolioView: View {
     @EnvironmentObject var diary: Diary

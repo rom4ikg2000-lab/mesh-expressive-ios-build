@@ -141,7 +141,7 @@ struct DashboardView: View {
             }
             .buttonStyle(ExpressiveBounceButtonStyle())
 
-            NavigationLink { MealsView() } label: {
+            NavigationLink { MealsScreen() } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Москвёнок").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
