@@ -245,6 +245,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     @Published var serviceLoading = false
     @Published var busy = false
     @Published var offline = false
+    @Published var sessionExpired = false
     @Published var students: [Student] = []
     @Published var student: Student?
     @Published var lessons: [Lesson] = []
@@ -374,6 +375,19 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
         catch { self.error = error.localizedDescription }
     }
+    func retrySession() async {
+        do {
+            token = try await auth.login(region: region)
+            profileID = SecureStore.load("profile_id") ?? "0"
+            try await loadProfile()
+            sessionExpired = false
+            error = nil
+            await refresh()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     func logout() {
         weekGeneration += 1
         loadedSchedule = nil
@@ -513,7 +527,11 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
                     req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
                 }
                 (data, response) = try await readSession.data(for: req)
-            } catch { refreshTask = nil; throw error }
+            } catch {
+                refreshTask = nil
+                if error is AuthError { sessionExpired = true }
+                throw error
+            }
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard session == sessionGeneration else { throw CancellationError() }
@@ -587,7 +605,11 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
                 refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
                 (data, response) = try await readSession.data(for: req)
-            } catch { refreshTask = nil; throw error }
+            } catch {
+                refreshTask = nil
+                if error is AuthError { sessionExpired = true }
+                throw error
+            }
         }
         guard session == sessionGeneration else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
@@ -1148,7 +1170,13 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 88) }
             ExpressiveTabBar(selected: $selectedTab)
                 .padding(.bottom, 12)
+            if diary.sessionExpired {
+                SessionExpiredOverlay()
+                    .environmentObject(diary)
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: diary.sessionExpired)
         .task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
                 .task { if pendingUpdate == nil { pendingUpdate = await UpdateChecker.check() } }
