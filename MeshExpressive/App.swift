@@ -999,6 +999,7 @@ struct ContentView: View {
     @State private var showCustomRegion = false
     @State private var pendingUpdate: AppRelease?
     @State private var updateMessage: String?
+    @State private var showOnboarding = false
     var body: some View {
         Group {
             if diary.token == nil {
@@ -1007,6 +1008,28 @@ struct ContentView: View {
                 mainTabView
             }
         }.tint((ExpressiveAccent(rawValue: accentRaw) ?? .indigo).primaryColor)
+        .fullScreenCover(isPresented: $showOnboarding) {
+            OnboardingOverlay(
+                onFinish: {
+                    var state = OnboardingState.load()
+                    state.markCompleted()
+                    showOnboarding = false
+                },
+                onSkip: { showOnboarding = false }
+            )
+            .background(Color.clear)
+        }
+        .onAppear {
+            if OnboardingState.shouldPresent(state: OnboardingState.load(), hasToken: diary.token != nil) {
+                showOnboarding = true
+            }
+        }
+        .onChange(of: diary.token) { _ in
+            // Тур показываем после первого успешного входа, а не на экране логина.
+            if OnboardingState.shouldPresent(state: OnboardingState.load(), hasToken: diary.token != nil) {
+                showOnboarding = true
+            }
+        }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 diary.followPhoneDay()
