@@ -194,6 +194,14 @@ struct AppearanceSettingsView: View {
             } footer: {
                 Text("Обои рисуются градиентом поверх фона и не мешают читать карточки: затемнение и размытие настраиваются.")
             }
+
+            Section {
+                NavigationLink("Снегопад и дождь") { SnowSettingsView() }
+            } header: {
+                Text("Атмосфера")
+            } footer: {
+                Text("Лёгкий снег в шапке, снегопад или метель на фоне, а также свой режим с настройкой количества и скорости.")
+            }
         }
         .expressiveListStyle()
         .navigationTitle("Внешний вид")

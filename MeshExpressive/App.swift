@@ -1088,6 +1088,29 @@ struct ContentView: View {
                 }
     }
 
+    /// Снегопад: в шапке — тонкая полоса сверху, иначе — по всему экрану,
+    /// с опцией «перекрывать карточки» (полупрозрачный слой поверх интерфейса).
+    @ViewBuilder private var snowLayer: some View {
+        let settings = SnowSettings.load()
+        if settings.enabled {
+            if settings.mode == .header {
+                VStack {
+                    SnowfallOverlay(settings: settings).frame(height: 170)
+                    Spacer(minLength: 0)
+                }
+                .ignoresSafeArea()
+            } else if settings.overCards {
+                SnowfallOverlay(settings: settings).ignoresSafeArea()
+            } else {
+                SnowfallOverlay(settings: settings)
+                    .opacity(0.85)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(-1)
+            }
+        }
+    }
+
     @ViewBuilder private var mainTabView: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
@@ -1107,6 +1130,7 @@ struct ContentView: View {
                 .padding(.bottom, 12)
             SearchFab { selectedTab = 0 }
                 .environmentObject(diary)
+            snowLayer
             if diary.sessionExpired {
                 SessionExpiredOverlay()
                     .environmentObject(diary)
