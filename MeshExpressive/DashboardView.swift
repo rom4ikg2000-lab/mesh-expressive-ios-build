@@ -53,17 +53,10 @@ struct DashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
-                heroCard
-                kpiRow
-                if diary.region.isCollege {
-                    collegeRow
+            LazyVStack(spacing: 14) {
+                ForEach(dashboardBlocks) { block in
+                    blockView(block)
                 }
-                scheduleSection
-                homeworkSection
-                VacationsBannerRow(showSheet: $showVacations)
-                    .padding(14)
-                    .background(palette.secondaryContainer, in: ExpressiveShapes.card)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -71,6 +64,14 @@ struct DashboardView: View {
         }
         .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Главная")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { DashboardEditorView() } label: {
+                    Image(systemName: "rectangle.3.group")
+                }
+                .accessibilityLabel("Настроить главный экран")
+            }
+        }
         .refreshable {
             await diary.refresh()
             await diary.refreshWeek()
@@ -88,8 +89,57 @@ struct DashboardView: View {
         }
     }
 
-    private var heroCard: some View {
-        HStack(spacing: 16) {
+    // MARK: - Блоки
+
+    private var layout: DashboardLayout { DashboardLayout.load() }
+
+    private var dashboardBlocks: [DashboardBlock] {
+        layout.visible(college: diary.region.isCollege)
+    }
+
+    @ViewBuilder private func blockView(_ block: DashboardBlock) -> some View {
+        switch block {
+        case .hero: heroCard
+        case .kpi: kpiRow
+        case .college: collegeRow
+        case .schedule: scheduleSection
+        case .homework: homeworkSection
+        case .meals: mealsBlock
+        case .vacations:
+            VacationsBannerRow(showSheet: $showVacations)
+                .padding(14)
+                .background(palette.secondaryContainer, in: ExpressiveShapes.card)
+        }
+    }
+
+    /// Отдельный блок питания для тех, кто скрыл KPI-строку.
+    private var mealsBlock: some View {
+        NavigationLink { MealsScreen() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "fork.knife")
+                    .font(.title3)
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(Color(hex: 0x0288D1), in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Питание").font(.headline).foregroundStyle(.primary)
+                    if let balance = diary.mealBalance?.balance {
+                        Text("Баланс: " + String(format: "%.2f ₽", Double(balance) / 100))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("Баланс и заказы").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .background(palette.surfaceContainerLow, in: ExpressiveShapes.card)
+        }
+        .buttonStyle(ExpressiveBounceButtonStyle())
+    }
+
+    private var heroCard: some View {        HStack(spacing: 16) {
             Text(initials)
                 .font(.title2.bold())
                 .foregroundStyle(.white)
