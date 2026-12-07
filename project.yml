@@ -41,7 +41,7 @@ targets:
       path: MeshExpressive/Info.plist
       properties:
         CFBundleDevelopmentRegion: ru
-        MeshBuildTag: ios-cdz-foundation-20261207
+        MeshBuildTag: ios-cdz-workbook-widgets-20261207
         CFBundleLocalizations: [ru]
         CFBundleURLTypes:
           - CFBundleURLSchemes: [dnevnik-mes, diary-po, gosuslugi-school]
@@ -80,6 +80,10 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Дневник
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: '1'
+        # Без явных версий расширение уходило в симулятор без CFBundleVersion,
+        # и установка падала на "bundleVersion must be set in placeholder attributes".
+        MARKETING_VERSION: '2.10.0'
+        CURRENT_PROJECT_VERSION: '60'
     info:
       path: Widgets/Info.plist
       properties:

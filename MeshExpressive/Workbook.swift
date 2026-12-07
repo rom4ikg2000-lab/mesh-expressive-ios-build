@@ -83,7 +83,8 @@ struct WorkbookFile: Decodable, Identifiable, Hashable {
     let createdAt: String?
     let isArchived: Bool?
 
-    var id: String { fileUuid ?? fileLink ?? UUID().uuidString }
+    var stableID: String { fileUuid ?? fileLink ?? "\(fileName ?? "")-\(orderNumber ?? 0)" }
+    var id: String { stableID }
     var name: String { fileName?.isEmpty == false ? fileName! : "Файл" }
     var sizeText: String {
         guard let size, size > 0 else { return "" }
@@ -522,7 +523,7 @@ struct WorkbookWorkView: View {
         if !files.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Файлы").font(.subheadline.weight(.semibold))
-                ForEach(files) { file in
+                ForEach(files, id: \.stableID) { file in
                     Button {
                         Task { await open(file) }
                     } label: {

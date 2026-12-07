@@ -34,9 +34,11 @@ struct MarkDetailDTO: Decodable {
     }
 
     var allFiles: [MarkResultFile] {
-        ((studentWorkResultFiles ?? []) + (resultFiles ?? []))
+        let list = ((studentWorkResultFiles ?? []) + (resultFiles ?? []))
             .filter { !($0.fileUrl ?? "").isEmpty }
             .sorted { ($0.ordinal ?? Int.max) < ($1.ordinal ?? Int.max) }
+        var seen = Set<String>()
+        return list.filter { seen.insert($0.stableID).inserted }
     }
 
     var isPointExpired: Bool {
