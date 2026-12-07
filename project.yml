@@ -18,6 +18,11 @@ targets:
     sources: [MeshExpressive]
     resources:
       - MeshExpressive/Resources
+    entitlements:
+      path: MeshExpressive/MeshExpressive.entitlements
+    dependencies:
+      - target: MeshExpressiveWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ru.mesh.expressive.ios
@@ -59,4 +64,26 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: ru.mesh.expressive.ios.tests
         SWIFT_VERSION: '5.0'
+  MeshExpressiveWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - MeshExpressive/WidgetShared.swift
+    entitlements:
+      path: Widgets/MeshWidgets.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.mesh.expressive.ios.widgets
+        SWIFT_VERSION: '5.0'
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Дневник
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: '1'
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Дневник
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 

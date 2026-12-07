@@ -639,7 +639,7 @@ private struct CdzGroupsAnswer: View {
 
     private func assign(_ optionID: String, _ groupID: String?, _ current: [String: [String]]) {
         var map = current
-        for key in map.keys { map[key]?.removeAll { $0 == optionID } }
+        for key in Array(map.keys) { map[key]?.removeAll { $0 == optionID } }
         if let groupID { map[groupID, default: []].append(optionID) }
         model.update(task.id, answer: CdzAnswerBuilder.groups(type: task.type, selections: map))
     }

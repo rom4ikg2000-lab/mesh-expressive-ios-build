@@ -646,6 +646,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     func refresh() async {
         guard let student else { return }
+        defer { publishWidgetSnapshot() }
         refreshGeneration += 1
         let generation = refreshGeneration
         busy = true; error = nil; offline = false; defer { if refreshGeneration == generation { busy = false } }
@@ -700,6 +701,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     func refreshWeek() async {
         guard let student, let key = weekRequest else { return }
+        defer { publishWidgetSnapshot() }
         weekGeneration += 1
         let generation = weekGeneration
         let week = SchoolWeek(containing: selectedDay)
@@ -935,6 +937,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     func refreshServices(section: String) async {
         serviceLoading = true; defer { serviceLoading = false }
         guard let student else { return }
+        defer { publishWidgetSnapshot() }
         guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
         servicesErrors = [:]
         let date = Date()
