@@ -4,15 +4,28 @@ import XCTest
 final class ServiceTests: XCTestCase {
     func testScenarioUsesWeightsAndKeepsExistingMarksIntact() throws {
         let marks = try JSONDecoder().decode([Mark].self, from: Data(#"[{"id":1,"value":"2","weight":2},{"id":2,"value":"5"},{"id":3,"value":"НВ"}]"#.utf8))
-        var scenario = GradeScenario()
-        XCTAssertEqual(scenario.average(for: marks), 3)
-        scenario.replacements[1] = 4
-        scenario.excluded.insert(2)
-        scenario.additions.append(SimulatedGrade(value: 2, weight: 2))
-        XCTAssertEqual(scenario.average(for: marks), 3)
-        scenario.weighted = false
-        scenario.excluded.remove(2)
-        XCTAssertEqual(try XCTUnwrap(scenario.average(for: marks)), 11.0 / 3.0, accuracy: 0.00001)
+        // «НВ» не число — в расчёт не идёт, как и в Android (`effectiveValue`).
+        let subject = SubjectJournal("", subjectID: 0, averageMark: 0, marks: marks.map(JournalMark.init))
+        var existing = MarkSimulationEngine.initialMarks(for: subject)
+        XCTAssertEqual(subject.effectiveAverage(weighted: true), 3, accuracy: 1e-9)
+
+        existing[0].overrideValue = 4
+        existing[1].isExcluded = true
+        var virtual = [VirtualMark(id: 1, value: 2, weight: 2)]
+        // (4*2 + 2*2) / 4 = 3 — подстановка, исключение и добавка компенсируют друг друга.
+        var result = MarkSimulationEngine.calculate(
+            subject: subject, existingMarks: existing, virtualMarks: virtual,
+            showWeighted: true, limits: .standard
+        )
+        XCTAssertEqual(result.simAverage, 3, accuracy: 1e-9)
+
+        existing[1].isExcluded = false
+        result = MarkSimulationEngine.calculate(
+            subject: subject, existingMarks: existing, virtualMarks: virtual,
+            showWeighted: false, limits: .standard
+        )
+        // Без весов: (4 + 5 + 2) / 3 = 11/3.
+        XCTAssertEqual(result.simAverage, 11.0 / 3.0, accuracy: 1e-9)
         XCTAssertEqual(marks.first?.value, "2")
     }
     func testMaterialSummaryHandlesBothShapesAndDeduplicatesRequests() throws {

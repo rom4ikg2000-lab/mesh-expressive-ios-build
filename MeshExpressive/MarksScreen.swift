@@ -14,23 +14,32 @@ struct MarkDayGroup: Identifiable {
 }
 
 enum MarksGrouping {
-    /// Точки и задолженности, которые ещё можно закрыть: значение «.»
-    /// или дата точки в будущем.
+    /// Точки и задолженности, которые ещё можно закрыть: точка не сгорела.
+    /// Android: `hasPoint && !mark.isPointExpired`, дедуп по id, сортировка
+    /// по дате точки (пустые в конце), затем по дате оценки сверху вниз.
     static func fixable(_ marks: [Mark], today: String = DateKeys.day(Date())) -> [Mark] {
-        marks
+        var seen = Set<String>()
+        return marks
             .filter { isPointLike($0) && !isExpired($0, today: today) }
-            .sorted { ($0.date ?? "9999-99-99") < ($1.date ?? "9999-99-99") }
+            .filter { mark in
+                let key = mark.id != 0 ? String(mark.id) : "\(mark.subject_name ?? "")_\(mark.date ?? "")_\(mark.value ?? "")"
+                return seen.insert(key).inserted
+            }
+            .sorted { lhs, rhs in
+                let left = JournalMark(lhs).pointDate ?? "9999-99-99"
+                let right = JournalMark(rhs).pointDate ?? "9999-99-99"
+                if left != right { return left < right }
+                return (lhs.date ?? "") > (rhs.date ?? "")
+            }
     }
 
     static func isPointLike(_ mark: Mark) -> Bool {
-        let raw = (mark.value ?? "").trimmingCharacters(in: .whitespaces)
-        return raw == "." || raw.hasSuffix(".")
+        JournalMark(mark).hasPointMarker
     }
 
+    /// Точка сгорела: дата закрытия в прошлом, иначе 14 дней от даты урока.
     static func isExpired(_ mark: Mark, today: String = DateKeys.day(Date())) -> Bool {
-        guard isPointLike(mark) else { return false }
-        let date = String((mark.date ?? "").prefix(10))
-        return !date.isEmpty && date < today
+        JournalMark(mark).isPointExpired(today: today)
     }
 
     /// Группы по дате, свежие сверху; внутри дня точки поднимаются наверх.

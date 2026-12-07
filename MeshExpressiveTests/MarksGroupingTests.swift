@@ -36,16 +36,33 @@ final class MarksGroupingTests: XCTestCase {
     func testExpiredPointsLeaveFixableList() {
         let today = "2026-12-07"
         let marks = [
-            mark(1, ".", date: "2026-12-01"),
+            // Урок 2026-11-01 + 14 дней = 2026-11-15 — точка сгорела.
+            mark(1, ".", date: "2026-11-01"),
             mark(2, ".", date: "2026-12-07"),
             mark(3, ".", date: "2026-12-20"),
             mark(4, "4", date: "2026-12-20"),
         ]
-        let fixable = MarksGrouping.fixable(marks, today: today)
-        XCTAssertEqual(fixable.map(\.id), [2, 3])
+        // Сортировка Android: по дате точки (пустые в конце), затем по дате оценки вниз.
+        XCTAssertEqual(MarksGrouping.fixable(marks, today: today).map(\.id), [3, 2])
         XCTAssertTrue(MarksGrouping.isExpired(marks[0], today: today))
         XCTAssertFalse(MarksGrouping.isExpired(marks[1], today: today))
         XCTAssertFalse(MarksGrouping.isExpired(marks[3], today: today))
+    }
+
+    func testPointExpiryHasTwoWeekGracePeriod() {
+        let today = "2026-12-07"
+        // Ровно 14 дней — ещё не сгорела: 2026-11-23 + 14 = 2026-12-07.
+        XCTAssertFalse(MarksGrouping.isExpired(mark(1, ".", date: "2026-11-23"), today: today))
+        // На день раньше — уже сгорела.
+        XCTAssertTrue(MarksGrouping.isExpired(mark(2, ".", date: "2026-11-22"), today: today))
+        // Дата с временем обрезается до дня.
+        XCTAssertFalse(MarksGrouping.isExpired(mark(3, ".", date: "2026-11-23T18:40:00"), today: today))
+    }
+
+    func testFixableMarksAreDeduplicatedByID() {
+        let today = "2026-12-07"
+        let marks = [mark(7, ".", date: "2026-12-20"), mark(7, ".", date: "2026-12-20")]
+        XCTAssertEqual(MarksGrouping.fixable(marks, today: today).count, 1)
     }
 
     func testGroupsSortDaysDescendingAndPointsFirst() {
