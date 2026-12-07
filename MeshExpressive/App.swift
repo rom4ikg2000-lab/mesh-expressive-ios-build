@@ -1269,11 +1269,13 @@ struct GameProfileView: View {
             if diary.serviceLoading && diary.gameProfile == nil { ProgressView("Загрузка профиля") }
             if let profile = diary.gameProfile {
                 if let balance = profile.balance { LabeledContent("Звёзды", value: String(balance)) }
+                if diary.infiniteStarsEnabled { LabeledContent("Режим", value: "Бесконечные звёзды") }
                 if let spent = profile.spentPoints { LabeledContent("Потрачено", value: String(spent)) }
                 if let level = profile.level { LabeledContent("Уровень", value: String(level)) }
                 if let points = profile.points { LabeledContent("Опыт", value: String(points)) }
                 if let next = profile.nextLevelXp { LabeledContent("Следующий уровень", value: String(next)) }
                 NavigationLink("Задания за звёзды") { GameWorksView() }
+                NavigationLink("Сдать всё и бесконечные звёзды") { GamificationTuningView() }
             }
         }.expressiveListStyle().navigationTitle("Звёзды").task { await diary.refreshServices(section: "game") }.refreshable { await diary.refreshServices(section: "game") }
     }

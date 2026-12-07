@@ -321,9 +321,17 @@ struct GiftsView: View {
 
                 if let balance = diary.gameProfile?.balance {
                     HStack {
-                        Label("Баланс: \(balance) звёзд", systemImage: "star.fill")
+                        Label("Баланс: \(diary.starBalance) звёзд", systemImage: "star.fill")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.orange)
+                        if diary.infiniteStarsEnabled {
+                            Text("∞")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.15), in: Capsule())
+                                .foregroundStyle(.orange)
+                        }
                         Spacer()
                     }
                     .padding(.horizontal)
@@ -355,9 +363,27 @@ struct GiftsView: View {
                                 RewardCardView(reward: reward)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                if !diary.isRewardUnlocked(reward) {
+                                    Button {
+                                        if !diary.unlockReward(reward) {
+                                            claimError = "Не хватает звёзд на «\(reward.name ?? "подарок")»."
+                                        }
+                                    } label: {
+                                        Label("Открыть за \(reward.points ?? 0) ★", systemImage: "lock.open")
+                                    }
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal)
+                }
+                if let claimError {
+                    Text(claimError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
                 }
             }
             .padding(.bottom, 20)
@@ -640,7 +666,10 @@ struct GiftsView: View {
 }
 
 private struct RewardCardView: View {
+    @EnvironmentObject var diary: Diary
     let reward: RewardItemDTO
+
+    private var unlocked: Bool { diary.isRewardUnlocked(reward) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -664,7 +693,7 @@ private struct RewardCardView: View {
                         .frame(width: 40, height: 40)
                 }
                 Spacer()
-                if reward.isUnlocked == false {
+                if !unlocked {
                     Image(systemName: "lock.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)
