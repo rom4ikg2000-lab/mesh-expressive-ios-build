@@ -289,10 +289,13 @@ enum CdzParser {
         let items = components.queryItems ?? []
         let activity = items.first(where: { $0.name == "activity_url" })?.value ?? ""
         guard activity.hasPrefix("http://") || activity.hasPrefix("https://") else { return nil }
-        var page = URLComponents(string: activity)
+        // Параметры запуска (registration, context и т.п.) должны остаться в
+        // адресе страницы: без них ЦДЗ не узнаёт попытку и открывает пустую
+        // страницу. Свои query-параметры activity_url сохраняем как есть.
         let rest = items.filter { $0.name != "activity_url" }
-        if !rest.isEmpty { page?.queryItems = rest }
-        return page?.url?.absoluteString
+        guard !rest.isEmpty, var page = URLComponents(string: activity) else { return activity }
+        page.queryItems = (page.queryItems ?? []) + rest
+        return page.url?.absoluteString ?? activity
     }
 
     static func queryValue(_ url: String, _ name: String) -> String {
@@ -804,17 +807,17 @@ enum CdzParser {
 enum CdzAnswerBuilder {
     static func hasAnswer(_ answer: CdzJSON?) -> Bool {
         guard let answer, !answer.isEmpty else { return false }
+        // Сравнения ниже не зависят от типа ответа: страница сама решает,
+        // что считать заполненным, а мы не теряем ответы «пограничных» типов.
         if answer.cdzString("@answer_type").isEmpty { return true }
         if !answer.cdzStrings("ids").isEmpty { return true }
         if !answer.cdzString("id").isEmpty { return true }
-        if !answer.cdzStrings("string").isEmpty { return true }
         if !answer.cdzString("string").isEmpty { return true }
         if !(answer.cdzArray("number") ?? []).isEmpty { return true }
         if !answer.cdzString("number").isEmpty { return true }
         if !answer.cdzStrings("ids_order").isEmpty { return true }
         if !(answer.cdzArray("grouped_options") ?? []).isEmpty { return true }
         if !answer.cdzStrings("option_ids").isEmpty { return true }
-        if !answer.cdzStrings("ids").isEmpty { return true }
         if !(answer.cdzArray("groups") ?? []).isEmpty { return true }
         if !(answer.cdzArray("cells") ?? []).isEmpty { return true }
         if !(answer.cdzArray("text_position_answer") ?? []).isEmpty { return true }

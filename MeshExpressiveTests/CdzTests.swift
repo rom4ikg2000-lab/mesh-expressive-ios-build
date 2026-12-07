@@ -16,6 +16,8 @@ final class CdzTests: XCTestCase {
         XCTAssertEqual(CdzParser.queryValue(launch, "activity_url"), activity)
         XCTAssertEqual(CdzParser.pageURL(from: launch), activity)
         XCTAssertNil(CdzParser.challenge(from: "https://uchebnik.mos.ru/exam/"))
+        // activity_url без своих параметров остаётся как есть.
+        XCTAssertEqual(CdzParser.pageURL(from: "https://uchebnik.mos.ru/exam?activity_url=\(encoded)"), activity)
     }
 
     func testJWTParsesUserAndStudentProfile() throws {
@@ -126,7 +128,9 @@ final class CdzTests: XCTestCase {
 
     func testHasAnswerRejectsEmptyPayloads() throws {
         XCTAssertFalse(CdzAnswerBuilder.hasAnswer([:]))
-        XCTAssertFalse(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/string", "string": []]))
+        XCTAssertFalse(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/string"]))
+        XCTAssertFalse(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/string", "string": ""]))
+        XCTAssertTrue(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/string", "string": "слово"]))
         XCTAssertTrue(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/single", "id": "a"]))
         XCTAssertTrue(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/table", "cells": ["0": ["1": ["x"]]]]))
     }
