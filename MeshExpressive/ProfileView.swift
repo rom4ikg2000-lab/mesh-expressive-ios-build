@@ -17,6 +17,9 @@ struct ProfileView: View {
                 profileHeader
 
                 section("Учёба и экзамены") {
+                    tile("ЦДЗ", subtitle: "Проверочные и тесты", icon: "checklist", tint: .green) {
+                        CdzEntryView()
+                    }
                     if diary.region.isCollege {
                         tile("Зачётная книжка", subtitle: "СПО", icon: "book.closed", tint: palette.primary) {
                             GradebookView(diary: diary)
