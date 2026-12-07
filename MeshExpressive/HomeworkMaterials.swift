@@ -71,6 +71,10 @@ struct HomeworkMaterialsView: View {
             LoadedRows(fetch: fetch) { groups in
                 let materials = groups.flatMap { $0.materials ?? [] }
                 let listed = Set(materials.compactMap(\.uuid))
+                let teacherFiles = teacherFileMaterials(materials)
+                if !teacherFiles.isEmpty {
+                    TeacherAttachmentsSection(materials: teacherFiles)
+                }
                 ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                     ForEach(Array((group.materials ?? []).enumerated()), id: \.offset) { _, material in
                         let title = material.title ?? "Материал"
@@ -79,7 +83,9 @@ struct HomeworkMaterialsView: View {
                             openButton(title, uuid: uuid, alternative: link)
                         } else if let link {
                             Link(title, destination: link)
-                        } else { Text(title).foregroundStyle(.secondary) }
+                        } else if !teacherFiles.contains(where: { $0.title == title }) {
+                            Text(title).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 let missing = summary.references.filter { $0.mode == "execute" && !listed.contains($0.uuid) && homework.homework_entry_student_id != nil }
@@ -91,6 +97,34 @@ struct HomeworkMaterialsView: View {
             if opening { ProgressView("Открытие материала") }
             if let error { Text(error).foregroundStyle(.red) }
         }
+    }
+
+    /// Материалы-файлы (не ЦДЗ) — показываем их как вложения с иконками и скачиванием.
+    private func teacherFileMaterials(_ materials: [MaterialResponse.Material]) -> [TeacherMaterial] {
+        var result: [TeacherMaterial] = []
+        var seen = Set<String>()
+        for material in materials {
+            let title = (material.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
+            let urls = material.urls ?? []
+            let hasFileLink = urls.contains { item in
+                item.type == "file_link" || (item.url?.contains("/attachments/files/") == true)
+            }
+            let looksLikeFile = MaterialClassifier.hasFileExtension(title) || hasFileLink
+            guard looksLikeFile, !MaterialClassifier.isExplicitDigitalTest(type: nil, typeName: nil) else { continue }
+            let direct = urls.first(where: { $0.type == "file_link" })?.url
+                ?? urls.first(where: { $0.url?.contains("/attachments/files/") == true })?.url
+                ?? urls.first(where: { ($0.url ?? "").isEmpty == false })?.url
+            guard let direct, !direct.isEmpty else { continue }
+            let item = TeacherMaterial(
+                title: title,
+                typeName: MaterialClassifier.fileTypeName(for: title, fallback: nil),
+                url: direct,
+                isFile: true
+            )
+            if seen.insert(item.id).inserted { result.append(item) }
+        }
+        return result
     }
 
     private func fetch() async throws -> [MaterialResponse.Group] {
