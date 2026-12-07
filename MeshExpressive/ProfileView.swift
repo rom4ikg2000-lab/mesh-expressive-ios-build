@@ -192,6 +192,9 @@ struct ProfileView: View {
             NavigationLink("Внешний вид и обои") { AppearanceSettingsView() }
                 .font(.subheadline)
 
+            NavigationLink("Учёба и стартовый экран") { StudySettingsView() }
+                .font(.subheadline)
+
             NavigationLink("Главный экран и поиск") { NavigationSettingsView() }
                 .font(.subheadline)
 

@@ -1114,6 +1114,7 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: diary.sessionExpired)
+        .onAppear { selectedTab = StudyPreferences.load().startTab.tabIndex }
         .task(id: diary.weekRequest) { await diary.refreshWeek() }
                 .task { if diary.student == nil { do { try await diary.loadProfile() } catch { diary.error = error.localizedDescription } } }
                 .task { if pendingUpdate == nil { pendingUpdate = await UpdateChecker.check() } }
