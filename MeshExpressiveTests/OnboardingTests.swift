@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import MeshExpressive
 
 final class OnboardingTests: XCTestCase {
