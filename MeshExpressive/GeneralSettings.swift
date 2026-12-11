@@ -10,7 +10,7 @@ import UIKit
 
 // MARK: - Список сборок
 
-struct ReleaseListState: Equatable {
+struct ReleaseListState {
     var releases: [AppRelease] = []
     var error: String?
     var loading = false
