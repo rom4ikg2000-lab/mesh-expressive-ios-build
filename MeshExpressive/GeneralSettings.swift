@@ -168,7 +168,7 @@ struct ReleasesView: View {
             } header: {
                 Text("Установлено")
             } footer: {
-                Text("Сборки публикуются в GitHub Releases. Установка идёт через «Поделиться» → TrollStore или AltStore.")
+                Text("Сборки публикуются в GitHub Releases. Можно открыть TrollStore напрямую или скачать проверенный файл через «Поделиться».")
             }
 
             Section("Сборки") {

@@ -121,6 +121,21 @@ enum IPAVerifier {
     }
 }
 
+enum TrollStoreInstall {
+    /// TrollStore downloads this release URL itself; this is separate from the
+    /// locally verified file used by the share sheet.
+    static func url(for release: AppRelease) -> URL? {
+        guard let asset = release.ipaAsset,
+              let ipa = URL(string: asset.browser_download_url),
+              IPAVerifier.validInitialURL(ipa, tag: release.tag_name, name: asset.name) else { return nil }
+        var components = URLComponents()
+        components.scheme = "apple-magnifier"
+        components.host = "install"
+        components.queryItems = [URLQueryItem(name: "url", value: ipa.absoluteString)]
+        return components.url
+    }
+}
+
 private final class IPADownloadDelegate: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(request.url.map(IPAVerifier.validRedirect) == true ? request : nil)
@@ -224,7 +239,7 @@ struct UpdateSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Проверка обновления", systemImage: "checkmark.shield")
                             .font(.subheadline.bold())
-                        Text("Приложение скачает IPA и сравнит его SHA-256 с метаданными GitHub. Затем в меню «Поделиться» выберите TrollStore. Хеш подтверждает совпадение с релизом, но не является независимой цифровой подписью.")
+                        Text("Кнопка «Установить» откроет TrollStore, который сам скачает IPA. При этом SHA-256 не проверяется. Чтобы проверить файл перед установкой, выберите «Скачать с проверкой» и передайте его через меню «Поделиться».")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -241,11 +256,15 @@ struct UpdateSheet: View {
                     Button("Позже") { dismiss() }.disabled(preparing)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Подготовить") { prepare() }.disabled(preparing)
+                    Button("Установить") { installWithTrollStore() }
+                        .disabled(preparing || TrollStoreInstall.url(for: release) == nil)
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
+                    Button("Скачать с проверкой SHA-256") { prepare() }
+                        .font(.footnote)
+                        .disabled(preparing)
                     if let url = release.pageURL {
                         Link("Открыть страницу релиза", destination: url).font(.footnote)
                     }
@@ -269,6 +288,18 @@ struct UpdateSheet: View {
         .alert("Не удалось подготовить обновление", isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
         )) { Button("Ок", role: .cancel) { errorMessage = nil } } message: { Text(errorMessage ?? "") }
+    }
+
+    private func installWithTrollStore() {
+        guard let url = TrollStoreInstall.url(for: release) else {
+            errorMessage = "В релизе отсутствует корректная ссылка на IPA."
+            return
+        }
+        UIApplication.shared.open(url) { opened in
+            if !opened {
+                errorMessage = "Не удалось открыть TrollStore. Проверьте настройку URL Scheme в TrollStore или скачайте файл с проверкой."
+            }
+        }
     }
 
     private func prepare() {
