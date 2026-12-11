@@ -3,7 +3,7 @@ on: [workflow_dispatch]
 # Новый запуск отменяет предыдущий: macOS-раннеров мало, и устаревшая
 # сборка не должна держать очередь, пока идёт работа над следующим коммитом.
 concurrency:
-  group: build-ios
+  group: build-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
