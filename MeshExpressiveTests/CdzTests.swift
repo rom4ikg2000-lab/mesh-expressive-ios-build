@@ -13,6 +13,7 @@ final class CdzTests: XCTestCase {
         let launch = "https://uchebnik.mos.ru/exam?activity_url=\(encoded)"
         XCTAssertEqual(CdzParser.challenge(from: activity), "987654")
         XCTAssertEqual(CdzParser.challenge(from: launch), "987654")
+        XCTAssertNil(CdzParser.challenge(from: "https://uchebnik.mos.ru/exam?activity_url=invalid"))
         XCTAssertEqual(CdzParser.queryValue(launch, "activity_url"), activity)
         XCTAssertEqual(CdzParser.pageURL(from: launch), activity)
         XCTAssertNil(CdzParser.challenge(from: "https://uchebnik.mos.ru/exam/"))

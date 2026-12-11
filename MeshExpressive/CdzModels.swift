@@ -279,9 +279,15 @@ enum CdzParser {
     }
 
     static func challenge(from url: String) -> String? {
-        guard let range = url.range(of: #"/exam/challenge/([0-9]+)"#, options: .regularExpression) else { return nil }
-        let match = String(url[range])
-        return match.split(separator: "/").last.map(String.init)
+        // Ссылка запуска содержит настоящий адрес в percent-encoded activity_url.
+        // Сначала разбираем вложенный адрес, а прямую ссылку оставляем запасным вариантом.
+        let activity = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "activity_url" })?.value
+        for candidate in [activity, url] {
+            guard let candidate,
+                  let range = candidate.range(of: #"/exam/challenge/([0-9]+)"#, options: .regularExpression) else { continue }
+            return candidate[range].split(separator: "/").last.map(String.init)
+        }
+        return nil
     }
 
     static func pageURL(from startURL: String) -> String? {
