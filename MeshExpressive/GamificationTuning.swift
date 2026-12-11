@@ -11,7 +11,7 @@ struct AutoCompleteResult: Equatable {
 
     var message: String {
         completedCount > 0
-            ? "Успешно отправлено \(completedCount) заданий! Зачислено +\(starsEarned) звёзд."
+            ? "Успешно отправлено \(completedCount) заданий! Зачислено +\(starsEarned) звезд."
             : "Нет готовых к сдаче заданий. Сначала выполните доступные задания."
     }
 }

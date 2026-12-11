@@ -8,7 +8,16 @@ final class UtilitiesTests: XCTestCase {
         let text = "Смотри https://school.mos.ru/page?id=3 и mesh.ru, почта user@mesh.ru"
         let links = LinkUtils.extractLinks(text)
         XCTAssertEqual(links.map(\.displayURL), ["https://school.mos.ru/page?id=3", "mesh.ru"])
-        XCTAssertEqual(links[1].targetURL, "https://mesh.ru")
+        XCTAssertEqual(links.dropFirst().first?.targetURL, "https://mesh.ru")
+    }
+
+    func testLinkRangeUsesUTF16AfterEmoji() {
+        let text = "📚 https://mesh.ru/путь"
+        guard let link = LinkUtils.extractLinks(text).first,
+              let range = Range(NSRange(location: link.start, length: link.end - link.start), in: text) else {
+            return XCTFail("Ссылка должна иметь корректный диапазон")
+        }
+        XCTAssertEqual(String(text[range]), "https://mesh.ru/путь")
     }
 
     func testTrailingPunctuationIsTrimmedButPairedBracketsAreKept() {

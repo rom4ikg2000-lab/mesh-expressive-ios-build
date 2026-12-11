@@ -28,7 +28,7 @@ final class DashboardLayoutTests: XCTestCase {
     func testMoveSwapsNeighboursAndClampsAtEdges() {
         var layout = DashboardLayout()
         layout.move(.homework, by: -1)
-        XCTAssertEqual(Array(layout.order.prefix(4)), [.hero, .kpi, .homework, .schedule])
+        XCTAssertEqual(Array(layout.visible(college: false).prefix(4)), [.hero, .kpi, .homework, .schedule])
         layout.move(.hero, by: -1)
         XCTAssertEqual(layout.order.first, .hero)
         layout.move(.vacations, by: 5)

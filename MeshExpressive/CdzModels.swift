@@ -813,6 +813,7 @@ enum CdzAnswerBuilder {
         if !answer.cdzStrings("ids").isEmpty { return true }
         if !answer.cdzString("id").isEmpty { return true }
         if !answer.cdzString("string").isEmpty { return true }
+        if !answer.cdzStrings("string").isEmpty { return true }
         if !(answer.cdzArray("number") ?? []).isEmpty { return true }
         if !answer.cdzString("number").isEmpty { return true }
         if !answer.cdzStrings("ids_order").isEmpty { return true }
@@ -820,6 +821,15 @@ enum CdzAnswerBuilder {
         if !answer.cdzStrings("option_ids").isEmpty { return true }
         if !(answer.cdzArray("groups") ?? []).isEmpty { return true }
         if !(answer.cdzArray("cells") ?? []).isEmpty { return true }
+        if let cells = answer.cdzDict("cells"), cells.values.contains(where: { value in
+            guard let row = CdzValue.dict(value) else { return false }
+            return row.values.contains { cell in
+                if let values = CdzValue.array(cell) {
+                    return values.contains { !CdzValue.string($0).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                }
+                return !CdzValue.string(cell).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }) { return true }
         if !(answer.cdzArray("text_position_answer") ?? []).isEmpty { return true }
         if !(answer.cdzArray("text_input_answer") ?? []).isEmpty { return true }
         if let match = answer.cdzDict("match"), !match.isEmpty { return true }

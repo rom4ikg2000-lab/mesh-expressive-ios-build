@@ -329,7 +329,7 @@ enum MealOrders {
     /// Предзаказы: `orderType == 3`, статус 4 — отменён, такие не показываем.
     static func preorders(_ orders: [MealOrderV3]) -> [MealPreorder] {
         orders
-            .filter { ($0.status ?? 0) != 4 }
+            .filter { ($0.orderType == nil || $0.orderType == 3) && ($0.status ?? 0) != 4 }
             .map { order in
                 let complexNames = (order.items ?? []).compactMap { line -> String? in
                     guard let name = line.complex?.name, !name.isEmpty else { return nil }

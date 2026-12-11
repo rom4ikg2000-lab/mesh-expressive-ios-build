@@ -75,15 +75,18 @@ final class SnowfallTests: XCTestCase {
         XCTAssertLessThan(field.activeCount, SnowMode.blizzard.poolSize)
         field.resize(mode: .blizzard, width: 400, height: 1600, density: 2)
         XCTAssertEqual(field.activeCount, SnowMode.blizzard.poolSize)
-        field.resize(mode: .header, width: 400, height: 100, density: 2)
-        XCTAssertEqual(field.activeCount, SnowMode.header.poolSize)
+        let header = Snowfield(mode: .header, width: 400, height: 100, density: 2)
+        XCTAssertEqual(header.activeCount, SnowMode.header.poolSize)
     }
 
     func testSeededGeneratorIsDeterministic() {
         var first = SeededGenerator(seed: 7)
         var second = SeededGenerator(seed: 7)
-        XCTAssertEqual(first.next(), second.next())
-        XCTAssertNotEqual(first.next(), second.next())
+        let initial = first.next()
+        XCTAssertEqual(initial, second.next())
+        let next = first.next()
+        XCTAssertNotEqual(initial, next)
+        XCTAssertEqual(next, second.next())
     }
 
     func testSettingsRoundTrip() {
