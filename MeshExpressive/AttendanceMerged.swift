@@ -50,8 +50,8 @@ enum AttendanceMerge {
         let summary = (day.summary ?? "").lowercased()
         let description = (day.description ?? "").lowercased()
         let text = summary + " " + description
-        if text.contains("уваж") { return .valid }
         if text.contains("неуваж") || text.contains("без уваж") { return .invalid }
+        if text.contains("уваж") { return .valid }
         if text.contains("соглас") { return .pending }
         if text.contains("заплан") || text.contains("будет") { return .planned }
         if text.isEmpty { return .unknown }
