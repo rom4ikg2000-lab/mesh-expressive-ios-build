@@ -235,6 +235,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 }
 
 @MainActor final class Diary: ObservableObject {
+    var lessonWorkIDs: [String: Int64] = [:]
     var notificationPollActive = false
     @Published var token: String? = SecureStore.load("mesh_token")
     @Published var region: RegionConfig = RegionRegistry.current
@@ -1204,6 +1205,7 @@ struct LessonView: View {
     @State private var error: String?
     var body: some View {
         List {
+            LessonWorkSection(lesson: lesson)
             if let error { Text(error).foregroundStyle(.red) }
             if let detail {
                 Section("Урок") {

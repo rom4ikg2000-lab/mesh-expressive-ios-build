@@ -42,7 +42,9 @@ private func dayCaption(_ date: Date, pattern: String) -> String {
 private struct WeekHeader: View {
     @Binding var day: Date
     @Binding var mode: PlannerMode
+    @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
     @State private var showCalendar = false
+    private var accent: Color { (ExpressiveAccent(rawValue: accentRaw) ?? .indigo).primaryColor }
     private var week: SchoolWeek { SchoolWeek(containing: day) }
     private let weekdays = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"]
 
@@ -75,8 +77,8 @@ private struct WeekHeader: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 47)
                         .foregroundStyle(chosen ? Color.white : index == 6 ? Color.red : Color.primary)
-                        .background(chosen ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 13))
-                        .overlay { if today { RoundedRectangle(cornerRadius: 13).stroke(Color.accentColor, lineWidth: 1.5) } }
+                        .background(chosen ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 13))
+                        .overlay { if today { RoundedRectangle(cornerRadius: 13).stroke(accent, lineWidth: 1.5) } }
                     }.buttonStyle(.plain)
                     .accessibilityLabel(dayCaption(date, pattern: "EEEE, d MMMM yyyy"))
                     .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -143,12 +145,10 @@ struct WeeklyScheduleView: View {
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
     var body: some View {
-        VStack(spacing: 0) {
+        List {
             WeekHeader(day: $diary.selectedDay, mode: $mode)
-                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(palette.surfaceContainerLow)
-            List {
+                .listRowBackground(palette.surfaceContainerLow)
                 VacationsBannerRow(showSheet: $showVacations)
                 if diary.weekRequest == nil || diary.loadedSchedule != diary.weekRequest {
                     if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
@@ -180,9 +180,8 @@ struct WeeklyScheduleView: View {
                         }
                     }
                 }
-            }
-            .expressiveListStyle()
         }
+        .expressiveListStyle()
         .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Расписание")
         .refreshable { await diary.refreshWeek() }
@@ -237,12 +236,10 @@ struct HomeworkListView: View {
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
     var body: some View {
-        VStack(spacing: 0) {
+        List {
             WeekHeader(day: $diary.selectedDay, mode: $mode)
-                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(palette.surfaceContainerLow)
-            List {
+                .listRowBackground(palette.surfaceContainerLow)
                 HStack {
                     Picker("Фильтр", selection: $filter) {
                         ForEach(HomeworkFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -262,9 +259,8 @@ struct HomeworkListView: View {
                 } else {
                     homeworkSections
                 }
-            }
-            .expressiveListStyle()
         }
+        .expressiveListStyle()
         .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Задания")
         .refreshable { await diary.refreshWeek() }

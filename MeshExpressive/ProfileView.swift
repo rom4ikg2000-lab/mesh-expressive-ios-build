@@ -74,18 +74,11 @@ struct ProfileView: View {
     }
 
     private var profileHeader: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(
-                    colors: [palette.primary, palette.primary.opacity(0.55)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-                .frame(height: 74)
-
-                HStack(spacing: 14) {
-                    NavigationLink { AvatarSettingsView() } label: {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                NavigationLink { AvatarSettingsView() } label: {
                         Circle()
-                            .fill(.white.opacity(0.22))
+                            .fill(palette.primary)
                             .frame(width: 66, height: 66)
                             .overlay {
                                 Text(initials)
@@ -101,10 +94,9 @@ struct ProfileView: View {
                                     .background(palette.primary, in: Circle())
                                     .overlay { Circle().stroke(.white, lineWidth: 1.5) }
                             }
-                            .offset(y: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Изменить аватар")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Изменить аватар")
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(diary.student?.title ?? "Ученик")
@@ -117,12 +109,8 @@ struct ProfileView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.bottom, 10)
-                    .offset(y: 22)
-                }
-                .padding(.horizontal, 18)
+                Spacer(minLength: 0)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
 
             HStack(spacing: 8) {
                 Label("Профиль", systemImage: "person.fill")
@@ -135,6 +123,9 @@ struct ProfileView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
