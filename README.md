@@ -4,7 +4,7 @@
 
 # Дневник Expressive
 
-**Неофициальный клиент электронного дневника для iPhone.**  
+**Неофициальный клиент электронного дневника для iPhone.**<br>
 Расписание, задания и оценки — в одном приложении.
 
 [![iOS 16+](https://img.shields.io/badge/iOS-16.0%2B-242038?logo=apple&logoColor=white)](https://github.com/rom4ikg2000-lab/mesh-expressive-ios-build/releases)
