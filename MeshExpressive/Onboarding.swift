@@ -173,6 +173,7 @@ enum SpotlightGeometry {
 struct OnboardingOverlay: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @AppStorage("amoled_dark") private var amoledDark = false
     @State private var index = 0
     @State private var appeared = false
 
@@ -180,7 +181,7 @@ struct OnboardingOverlay: View {
     var onSkip: () -> Void
 
     private var palette: ExpressivePalette {
-        ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme)
+        ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme, amoledDark: amoledDark)
     }
 
     private var steps: [OnboardingStep] { OnboardingContent.steps }

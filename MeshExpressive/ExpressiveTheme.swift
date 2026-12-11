@@ -58,6 +58,9 @@ struct ExpressivePalette {
     var secondaryContainer: Color {
         scheme == .dark ? Color(hex: 0x2B2930) : Color(hex: 0xE8DEF8).opacity(0.65)
     }
+    var onSecondaryContainer: Color {
+        scheme == .dark ? Color(hex: 0xE8DEF8) : Color(hex: 0x1D192B)
+    }
     var surface: Color {
         if scheme == .dark { return amoledDark ? .black : Color(hex: 0x141218) }
         return Color(hex: 0xFEF7FF)

@@ -131,7 +131,7 @@ struct Homework: Decodable, Identifiable {
     var id: Int64 { homework_entry_student_id ?? 0 }
 }
 struct HomeworkAttachment: Decodable { let id: Int64?; let file_id: Int64?; let name: String?; let file_name: String?; let link: String?; let url: String? }
-struct Mark: Decodable, Identifiable {
+struct Mark: Codable, Identifiable {
     let id: Int64
     let value: String?
     let subject_name: String?
@@ -140,7 +140,7 @@ struct Mark: Decodable, Identifiable {
     let weight: Double?
     let subject_id: Int64?
 }
-struct SubjectAverage: Decodable, Identifiable {
+struct SubjectAverage: Codable, Identifiable {
     let subject_id: Int64?
     let subject_name: String?
     let average: String?

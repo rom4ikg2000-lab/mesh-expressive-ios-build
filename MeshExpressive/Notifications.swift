@@ -351,7 +351,7 @@ struct SettingsView: View {
                     NavigationLink {
                         MarksNotifySettingsView()
                     } label: {
-                        LabeledContent("Точки, исправления, средний балл")
+                        Text("Точки, исправления, средний балл")
                     }
                     Toggle("Новые оценки", isOn: $prefs.marks)
                     Toggle("Итоговые оценки", isOn: $prefs.finalMarks)
