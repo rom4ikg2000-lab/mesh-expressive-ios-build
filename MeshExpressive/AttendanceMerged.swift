@@ -68,7 +68,7 @@ enum AttendanceMerge {
             let entry = AttendanceEntry(
                 date: String(day.date.prefix(10)),
                 state: state(of: day),
-                reason: (day.description ?? day.summary)?.trimmingCharacters(in: .whitespacesAndNewlines).attendanceNonEmpty,
+                reason: ((day.description ?? day.summary)?.trimmingCharacters(in: .whitespacesAndNewlines)).attendanceNonEmpty,
                 lesson: nil
             )
             if let existing = byKey[entry.date], existing.reason != nil, entry.reason == nil { continue }

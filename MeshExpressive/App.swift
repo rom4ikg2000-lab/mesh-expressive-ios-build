@@ -1151,7 +1151,15 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 88) }
             ExpressiveTabBar(selected: $selectedTab)
                 .padding(.bottom, 12)
-            SearchFab { selectedTab = 0 }
+            SearchFab { tab in
+                switch tab {
+                case .dashboard: selectedTab = 0
+                case .schedule: selectedTab = 1
+                case .homework: selectedTab = 2
+                case .marks: selectedTab = 3
+                default: selectedTab = 4
+                }
+            }
                 .environmentObject(diary)
             snowLayer
             if diary.sessionExpired {
