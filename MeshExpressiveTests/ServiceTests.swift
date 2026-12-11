@@ -5,7 +5,7 @@ final class ServiceTests: XCTestCase {
     func testScenarioUsesWeightsAndKeepsExistingMarksIntact() throws {
         let marks = try JSONDecoder().decode([Mark].self, from: Data(#"[{"id":1,"value":"2","weight":2},{"id":2,"value":"5"},{"id":3,"value":"НВ"}]"#.utf8))
         // «НВ» не число — в расчёт не идёт, как и в Android (`effectiveValue`).
-        let subject = SubjectJournal("", subjectID: 0, averageMark: 0, marks: marks.map(JournalMark.init))
+        let subject = SubjectJournal(subject: "", subjectID: 0, averageMark: 0, marks: marks.map(JournalMark.init))
         var existing = MarkSimulationEngine.initialMarks(for: subject)
         XCTAssertEqual(subject.effectiveAverage(weighted: true), 3, accuracy: 1e-9)
 
