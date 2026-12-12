@@ -64,9 +64,7 @@ enum ManualThresholds {
 
 // MARK: - Связка DTO → движок
 
-/// iOS-модель `Mark` (App.swift) не несёт признака точки и даты её закрытия,
-/// поэтому `.`/`2.` определяем по строке значения. Вес берём как есть — обрезка
-/// до 0.1 происходит внутри движка, как `coerceAtLeast(0.1)` в Android.
+/// Вес и признаки точки берём из ответа журнала, с запасным разбором значения.
 extension JournalMark {
     init(_ mark: Mark) {
         let raw = mark.value ?? ""
@@ -79,15 +77,15 @@ extension JournalMark {
             subjectID: mark.subject_id ?? 0,
             value: numeric.map { Int($0.rounded()) } ?? 0,
             rawValue: trimmed,
-            isPoint: isPointLike,
-            pointDate: nil,
+            isPoint: mark.is_point == true || isPointLike,
+            pointDate: mark.point_date,
             weight: mark.weight ?? 1,
             date: mark.date ?? "",
             topic: "",
-            isExam: false,
+            isExam: mark.is_exam == true,
             controlFormName: mark.control_form_name,
-            comment: nil,
-            createdAt: nil,
+            comment: mark.comment,
+            createdAt: mark.created_at,
             isPointCorrected: false,
             hasCorrection: false
         )
@@ -95,8 +93,10 @@ extension JournalMark {
 }
 
 extension SubjectJournal {
-    init(_ subject: SubjectAverage, extra: [Mark]) {
-        let source = (subject.marks?.isEmpty == false ? subject.marks : nil) ?? extra
+    init(_ subject: SubjectAverage, extra: [Mark], preferExtra: Bool = false) {
+        // Вызывающий экран передаёт оценки выбранного периода; subject.marks
+        // может содержать оценки другого периода или всего учебного года.
+        let source = preferExtra ? extra : ((subject.marks?.isEmpty == false ? subject.marks : nil) ?? extra)
         let average = JournalMark.parseValue(subject.average) ?? 0
         self.init(
             subject: subject.subject_name ?? "",
@@ -148,7 +148,7 @@ struct GradeSimulationView: View {
         )
     }
 
-    private var journal: SubjectJournal { SubjectJournal(subjectInfo, extra: marks) }
+    private var journal: SubjectJournal { SubjectJournal(subjectInfo, extra: marks, preferExtra: true) }
 
     private var outcome: SimulationResult {
         MarkSimulationEngine.calculate(
@@ -189,6 +189,7 @@ struct GradeSimulationView: View {
             }
         }
         .task(id: diary.student?.id) {
+            weighted = StudyPreferences.load().weightedGPA
             existing = MarkSimulationEngine.initialMarks(for: journal)
             schoolThresholds = nil
             guard let id = diary.student?.id else { return }
@@ -262,7 +263,7 @@ struct GradeSimulationView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
                     .background(palette.primary, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.onPrimary)
             }
             .buttonStyle(ExpressiveBounceButtonStyle())
             if !virtual.isEmpty {

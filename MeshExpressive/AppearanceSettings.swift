@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UIKit
 
 // Полный набор настроек внешнего вида и навигации: тема, акцент, AMOLED,
 // обои (градиенты с затемнением и размытием), стиль нижней панели и состав
@@ -9,7 +11,7 @@ import SwiftUI
 // MARK: - Обои
 
 enum WallpaperStyle: String, CaseIterable, Identifiable, Codable {
-    case none, dawn, ocean, forest, sand, night
+    case none, dawn, ocean, forest, sand, night, photo
 
     var id: String { rawValue }
 
@@ -21,6 +23,7 @@ enum WallpaperStyle: String, CaseIterable, Identifiable, Codable {
         case .forest: return "Лес"
         case .sand: return "Песок"
         case .night: return "Ночь"
+        case .photo: return "Своё фото"
         }
     }
 
@@ -32,6 +35,7 @@ enum WallpaperStyle: String, CaseIterable, Identifiable, Codable {
         case .forest: return [Color(hex: 0x134E5E), Color(hex: 0x71B280)]
         case .sand: return [Color(hex: 0xD1916B), Color(hex: 0xF4E2C6)]
         case .night: return [Color(hex: 0x1A1A2E), Color(hex: 0x16213E)]
+        case .photo: return [.clear, .clear]
         }
     }
 
@@ -46,15 +50,16 @@ struct WallpaperSettings: Codable, Equatable {
     var dim: Double = 0.25
     /// 0…24 — размытие фона.
     var blur: Double = 0
+    var photoID: String? = nil
 
-    private static let key = "mesh_wallpaper_v1"
+    static let key = "mesh_wallpaper_v1"
+
+    static func decode(_ data: Data) -> WallpaperSettings {
+        (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
+    }
 
     static func load() -> WallpaperSettings {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode(WallpaperSettings.self, from: data) else {
-            return WallpaperSettings()
-        }
-        return decoded
+        decode(UserDefaults.standard.data(forKey: key) ?? Data())
     }
 
     func save() {
@@ -66,23 +71,72 @@ struct WallpaperSettings: Codable, Equatable {
     var isActive: Bool { style != .none }
 }
 
+struct ExpressiveWallpaperBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("amoled_dark") private var amoledDark = false
+    @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @AppStorage(WallpaperSettings.key) private var wallpaperData = Data()
+    @AppStorage(SnowSettings.key) private var snowData = Data()
+
+    var body: some View {
+        let palette = ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme, amoledDark: amoledDark)
+        ZStack {
+            palette.surface
+            WallpaperBackground(settings: WallpaperSettings.decode(wallpaperData))
+            let snow = SnowSettings.decode(snowData)
+            if snow.enabled && snow.mode != .header && !snow.overCards {
+                SnowfallOverlay(settings: snow).opacity(0.85)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
 /// Фон под содержимым: обои + затемнение + размытие.
 struct WallpaperBackground: View {
     let settings: WallpaperSettings
     @Environment(\.colorScheme) private var colorScheme
+    @State private var photo: UIImage?
 
     var body: some View {
         ZStack {
             if settings.isActive {
-                settings.style.gradient
+                if settings.style == .photo {
+                    if let photo { Image(uiImage: photo).resizable().scaledToFill() }
+                } else {
+                    settings.style.gradient
+                }
                 Color.black.opacity(settings.dim)
             } else {
                 Color.clear
             }
         }
         .blur(radius: settings.blur)
+        .clipped()
         .ignoresSafeArea()
         .allowsHitTesting(false)
+        .task(id: settings.photoID) {
+            photo = settings.photoID.flatMap { WallpaperPhoto.url(id: $0) }.flatMap { UIImage(contentsOfFile: $0.path) }
+        }
+    }
+}
+
+enum WallpaperPhoto {
+    static func url(id: String) -> URL? {
+        guard UUID(uuidString: id) != nil,
+              let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("wallpaper-\(id).jpg")
+    }
+
+    static func save(_ data: Data) throws -> String {
+        guard data.count <= 20 * 1024 * 1024, let image = UIImage(data: data),
+              let jpeg = AvatarMultipart.jpegData(from: image, maxSide: 1600, quality: 0.82) else { throw AuthError.invalidResponse }
+        let id = UUID().uuidString
+        guard let url = url(id: id) else { throw AuthError.invalidResponse }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try jpeg.write(to: url, options: .atomic)
+        return id
     }
 }
 
@@ -93,16 +147,21 @@ struct NavigationSettings: Codable, Equatable {
     var style: DockStyle = .floating
     var showSearchFab = true
 
-    private static let key = "mesh_navigation_v1"
+    static let key = "mesh_navigation_v1"
 
-    static func load() -> NavigationSettings {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode(NavigationSettings.self, from: data) else {
-            return NavigationSettings()
-        }
-        var value = decoded
+    static func decode(_ data: Data) -> NavigationSettings {
+        guard var value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         value.dock = MeshTab.sanitizeDock(value.dock)
         return value
+    }
+
+    static func load() -> NavigationSettings {
+        decode(UserDefaults.standard.data(forKey: key) ?? Data())
+    }
+
+    func resolvedDock(college: Bool) -> [MeshTab] {
+        let allowed = Set(MeshTab.dockOptions(college: college))
+        return MeshTab.sanitizeDock(dock.filter { allowed.contains($0) })
     }
 
     func save() {
@@ -119,7 +178,11 @@ struct AppearanceSettingsView: View {
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
     @AppStorage("amoled_dark") private var amoledDark = false
+    @AppStorage("expressive_spring_physics") private var springPhysics = true
+    @AppStorage("expressive_haptics") private var haptics = true
     @State private var wallpaper = WallpaperSettings.load()
+    @State private var wallpaperPhoto: PhotosPickerItem?
+    @State private var wallpaperError: String?
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ExpressivePalette {
@@ -165,12 +228,24 @@ struct AppearanceSettingsView: View {
                 }
             }
 
+            Section("Движение и отклик") {
+                Toggle("Пружинные анимации", isOn: $springPhysics)
+                Toggle("Тактильный отклик", isOn: $haptics)
+            }
+
             Section {
                 Picker("Обои", selection: $wallpaper.style) {
                     ForEach(WallpaperStyle.allCases) { style in
                         Text(style.title).tag(style)
                     }
                 }
+                PhotosPicker(selection: $wallpaperPhoto, matching: .images) {
+                    Label("Выбрать своё фото", systemImage: "photo")
+                }
+                if wallpaper.style == .photo && wallpaper.photoID == nil {
+                    Text("Выбери фотографию, чтобы использовать её как фон.").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let wallpaperError { Text(wallpaperError).font(.footnote).foregroundStyle(.red) }
                 if wallpaper.isActive {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Затемнение: \(Int(wallpaper.dim * 100))%").font(.caption)
@@ -180,19 +255,21 @@ struct AppearanceSettingsView: View {
                         Text("Размытие: \(Int(wallpaper.blur))").font(.caption)
                         Slider(value: $wallpaper.blur, in: 0...24, step: 1)
                     }
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(wallpaper.style.gradient)
-                        .overlay(Color.black.opacity(wallpaper.dim))
-                        .blur(radius: min(wallpaper.blur, 12))
-                        .frame(height: 90)
-                        .overlay(alignment: .bottomLeading) {
-                            Text("Предпросмотр").font(.caption.weight(.semibold)).foregroundStyle(.white).padding(10)
-                        }
+                    if wallpaper.style != .photo {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(wallpaper.style.gradient)
+                            .overlay(Color.black.opacity(wallpaper.dim))
+                            .blur(radius: min(wallpaper.blur, 12))
+                            .frame(height: 90)
+                            .overlay(alignment: .bottomLeading) {
+                                Text("Предпросмотр").font(.caption.weight(.semibold)).foregroundStyle(.white).padding(10)
+                            }
+                    }
                 }
             } header: {
                 Text("Обои")
             } footer: {
-                Text("Обои рисуются градиентом поверх фона и не мешают читать карточки: затемнение и размытие настраиваются.")
+                Text("Выбери градиент или своё фото и настрой затемнение и размытие фона.")
             }
 
             Section {
@@ -207,6 +284,18 @@ struct AppearanceSettingsView: View {
         .expressiveListStyle()
         .navigationTitle("Внешний вид")
         .onChange(of: wallpaper) { newValue in newValue.save() }
+        .onChange(of: wallpaperPhoto) { item in
+            guard let item else { return }
+            Task {
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw AuthError.invalidResponse }
+                    wallpaper.photoID = try WallpaperPhoto.save(data)
+                    wallpaper.style = .photo
+                    wallpaperError = nil
+                } catch { wallpaperError = "Не удалось сохранить фото. Выбери изображение размером до 20 МБ." }
+                wallpaperPhoto = nil
+            }
+        }
     }
 }
 
@@ -260,7 +349,7 @@ struct NavigationSettingsView: View {
             } header: {
                 Text("Вкладки панели (\(navigation.dock.count) из 5)")
             } footer: {
-                Text("Порядок вкладок повторяет порядок выбора. Нужно минимум две.")
+                Text("Порядок вкладок повторяет порядок выбора. Нужно минимум две. Если профиль скрыт, поиск останется доступен для перехода к настройкам.")
             }
 
             Section {

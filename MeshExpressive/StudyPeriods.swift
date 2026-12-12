@@ -40,9 +40,55 @@ struct ScopedSubjectSummary: Identifiable {
     let marks: [Mark]
     let count: Int
     var id: String { subject.id }
+
+    func applyingAverageMode(weighted: Bool, today: String = SchoolWeek.key(Date())) -> ScopedSubjectSummary {
+        guard !weighted else { return self }
+        let marksAvailable = count <= marks.count
+        let valid = marks.map(JournalMark.init).compactMap { mark -> Int? in
+            guard !mark.hasPointMarker || mark.isPointExpired(today: today) else { return nil }
+            let value = mark.effectiveValue(today: today)
+            return (2...5).contains(value) ? value : nil
+        }
+        let average: String
+        if !marksAvailable { average = "—" }
+        else if valid.isEmpty { average = averageText }
+        else { average = String(format: "%.2f", Double(valid.reduce(0, +)) / Double(valid.count)) }
+        return ScopedSubjectSummary(subject: subject, averageText: average, finalMark: finalMark, marks: marks, count: count)
+    }
 }
 
 enum StudyPeriodResolver {
+    static func applyMode(_ mode: StudyPeriodMode, periods: [StudyPeriodOption], today: String) -> [StudyPeriodOption] {
+        guard let keyword = mode.keyword else { return periods }
+        let matches = periods.filter { $0.title.lowercased().contains(keyword) }
+        if !matches.isEmpty {
+            let current = matches.firstIndex { !$0.startDate.isEmpty && $0.startDate <= today && today <= $0.endDate }
+                ?? matches.lastIndex { !$0.startDate.isEmpty && $0.startDate <= today } ?? 0
+            return matches.enumerated().map { index, p in
+                StudyPeriodOption(id: p.id, title: p.title, shortTitle: p.shortTitle, startDate: p.startDate, endDate: p.endDate, isCurrent: index == current)
+            }
+        }
+        guard today.count >= 7, let year = Int(today.prefix(4)), let month = Int(today.dropFirst(5).prefix(2)), (1...12).contains(month) else { return [] }
+        let startYear = month >= 9 ? year : year - 1
+        let nextYear = startYear + 1
+        let ranges: [(String, String, String, String)]
+        switch mode {
+        case .semesters:
+            ranges = [("1 полугодие", "1 полуг.", "\(startYear)-09-01", "\(startYear)-12-30"), ("2 полугодие", "2 полуг.", "\(nextYear)-01-11", "\(nextYear)-05-31")]
+        case .trimesters:
+            ranges = [("1 триместр", "1 трим.", "\(startYear)-09-01", "\(startYear)-11-20"), ("2 триместр", "2 трим.", "\(startYear)-11-21", "\(nextYear)-02-20"), ("3 триместр", "3 трим.", "\(nextYear)-02-21", "\(nextYear)-05-31")]
+        case .modules:
+            ranges = [("1 модуль", "1 мод.", "\(startYear)-09-01", "\(startYear)-10-04"), ("2 модуль", "2 мод.", "\(startYear)-10-12", "\(startYear)-11-15"), ("3 модуль", "3 мод.", "\(startYear)-11-23", "\(startYear)-12-30"), ("4 модуль", "4 мод.", "\(nextYear)-01-11", "\(nextYear)-02-21"), ("5 модуль", "5 мод.", "\(nextYear)-03-01", "\(nextYear)-04-11"), ("6 модуль", "6 мод.", "\(nextYear)-04-19", "\(nextYear)-05-31")]
+        case .quarters:
+            ranges = [("1 четверть", "1 четв.", "\(startYear)-09-01", "\(startYear)-10-23"), ("2 четверть", "2 четв.", "\(startYear)-11-04", "\(startYear)-12-30"), ("3 четверть", "3 четв.", "\(nextYear)-01-11", "\(nextYear)-03-12"), ("4 четверть", "4 четв.", "\(nextYear)-03-22", "\(nextYear)-05-31")]
+        case .auto: return periods
+        }
+        let current = ranges.firstIndex { $0.2 <= today && today <= $0.3 }
+            ?? ranges.lastIndex { $0.2 <= today } ?? 0
+        return ranges.enumerated().map { index, p in
+            StudyPeriodOption(id: "fallback_\(mode.rawValue)_\(index + 1)", title: p.0, shortTitle: p.1, startDate: p.2, endDate: p.3, isCurrent: index == current)
+        }
+    }
     static func normalizeDate(_ raw: String?) -> String {
         guard let raw else { return "" }
         let trimmed = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(10))
@@ -159,7 +205,7 @@ enum StudyPeriodResolver {
             let final = nonEmpty(subject.fixed_value)
             return ScopedSubjectSummary(
                 subject: subject,
-                averageText: (avg?.isEmpty == false ? avg! : computedAverage(for: baseMarks)) ?? "—",
+                averageText: (avg?.isEmpty == false ? avg! : computedAverage(for: baseMarks, today: today)) ?? "—",
                 finalMark: final,
                 marks: baseMarks,
                 count: max(subject.count ?? 0, baseMarks.count)
@@ -207,7 +253,7 @@ enum StudyPeriodResolver {
         } else if !extraAdded, matching == nil, (subject.periods ?? []).isEmpty, let apiAvg = nonEmpty(subject.average) {
             avgText = apiAvg
         } else {
-            avgText = computedAverage(for: merged) ?? "—"
+            avgText = computedAverage(for: merged, today: today) ?? "—"
         }
 
         let isCompleted = !period.endDate.isEmpty && period.endDate < today
@@ -236,13 +282,14 @@ enum StudyPeriodResolver {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static func computedAverage(for marks: [Mark]) -> String? {
+    private static func computedAverage(for marks: [Mark], today: String) -> String? {
         let valid = marks.compactMap { mark -> (Double, Double)? in
-            guard let text = mark.value?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let val = Double(text.replacingOccurrences(of: ",", with: ".")),
-                  (1...5).contains(val) else { return nil }
+            let journal = JournalMark(mark)
+            if journal.hasPointMarker && !journal.isPointExpired(today: today) { return nil }
+            let value = JournalMark.parseValue(mark.value) ?? (journal.hasPointMarker ? 2 : 0)
+            guard (1...5).contains(value) else { return nil }
             let weight = mark.weight ?? 1
-            return weight > 0 ? (val, weight) : nil
+            return weight > 0 ? (value, weight) : nil
         }
         guard !valid.isEmpty else { return nil }
         let sum = valid.reduce(0) { $0 + $1.0 * $1.1 }

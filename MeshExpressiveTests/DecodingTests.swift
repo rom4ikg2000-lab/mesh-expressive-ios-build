@@ -30,6 +30,25 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(lesson.begin_time, "09:15")
         XCTAssertEqual(lesson.eventSource, "PLAN")
     }
+    func testLessonCalendarKeepsAndroidScheduleDetails() throws {
+        let json = #"{"id":7,"subject_name":"Алгебра","course_lesson_type":"THEMATIC_TEST","lesson_form":{"name":"Контрольная"},"lesson_theme":"Уравнения","homework":{"descriptions":["Параграф 5"],"total_count":1},"marks":[{"value":"4","weight":2}]}"#
+        let event = try JSONDecoder().decode(CalendarEvent.self, from: Data(json.utf8))
+        let lesson = Lesson(event: event)
+        XCTAssertTrue(lesson.isControlWork)
+        XCTAssertEqual(lesson.lessonFormName, "Контрольная")
+        XCTAssertEqual(lesson.topic, "Уравнения")
+        XCTAssertEqual(lesson.homeworkPreview, "Параграф 5")
+        XCTAssertEqual(lesson.marks.first?.value, "4")
+        XCTAssertEqual(lesson.marks.first?.weight, 2)
+    }
+    func testLessonMarkCanBeNumericOrString() throws {
+        let numeric = try JSONDecoder().decode(LessonMark.self, from: Data(#"{"value":4.5,"weight":1.5}"#.utf8))
+        let integer = try JSONDecoder().decode(LessonMark.self, from: Data(#"{"value":5}"#.utf8))
+        let point = try JSONDecoder().decode(LessonMark.self, from: Data(#"{"value":"2."}"#.utf8))
+        XCTAssertEqual(numeric.value, "4.5")
+        XCTAssertEqual(integer.value, "5")
+        XCTAssertEqual(point.value, "2.")
+    }
     func testEventDetailMapsHomeworkAndTeacher() throws {
         let json = #"{"id":7,"teacher":{"first_name":"Анна","last_name":"Иванова"},"homework":{"descriptions":["Прочитать параграф"],"total_count":1,"execute_count":1},"marks":[{"value":"5","weight":2}]}"#
         let event = try JSONDecoder().decode(CalendarEvent.self, from: Data(json.utf8))

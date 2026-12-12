@@ -13,6 +13,16 @@ enum MeshTab: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
+    var mainIndex: Int {
+        switch self {
+        case .dashboard: return 0
+        case .schedule: return 1
+        case .homework: return 2
+        case .marks: return 3
+        default: return 4
+        }
+    }
+
     var title: String {
         switch self {
         case .dashboard: return "Главная"
@@ -437,6 +447,7 @@ struct SearchFab: View {
     @EnvironmentObject var diary: Diary
     @Environment(\.colorScheme) private var colorScheme
     @State private var open = false
+    @AppStorage("expressive_haptics") private var haptics = true
     var onTab: (MeshTab) -> Void
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
@@ -448,11 +459,11 @@ struct SearchFab: View {
                 Spacer()
                 Button {
                     open = true
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    if haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onPrimary)
                         .frame(width: 46, height: 46)
                         .background(palette.primary, in: Circle())
                         .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
@@ -518,27 +529,13 @@ struct DockSearchSheet: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(results) { result in
-                                Button {
-                                    onSelect(result)
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: icon(result)).frame(width: 26)
-                                            .foregroundStyle(palette.primary)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(result.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                            if !result.subtitle.isEmpty {
-                                                Text(result.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                            }
-                                        }
-                                        Spacer()
-                                        Text(kindTitle(result.kind)).font(.caption2).foregroundStyle(.tertiary)
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 10)
-                                    .contentShape(Rectangle())
+                                if result.kind == .tab {
+                                    Button { onSelect(result); dismiss() } label: { resultRow(result) }
+                                        .buttonStyle(.plain)
+                                } else {
+                                    NavigationLink { destination(result) } label: { resultRow(result) }
+                                        .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                                 Divider().padding(.leading, 54)
                             }
                         }
@@ -553,6 +550,47 @@ struct DockSearchSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Закрыть") { dismiss() } }
             }
             .task { index = diary.buildSearchIndex() }
+        }
+    }
+
+    private func resultRow(_ result: DockSearchResult) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon(result)).frame(width: 26).foregroundStyle(palette.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !result.subtitle.isEmpty { Text(result.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            Spacer()
+            Text(kindTitle(result.kind)).font(.caption2).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func destination(_ result: DockSearchResult) -> some View {
+        switch result.kind {
+        case .subject:
+            if let subject = diary.subjects.first(where: { "subj_\($0.id)" == result.id }) {
+                SubjectDetail(subject: subject, period: diary.selectedPeriod)
+            } else { Text("Предмет больше недоступен. Обнови данные и повтори поиск.") }
+        case .homework:
+            if let homework = diary.homeworks.first(where: { $0.id == result.homeworkID }) {
+                HomeworkView(homework: homework)
+            } else { Text("Задание больше недоступно. Обнови данные и повтори поиск.") }
+        case .lesson:
+            if let lesson = diary.lessons.first(where: { "lesson_\($0.id)-\($0.subject_name ?? "")" == result.id }) {
+                LessonView(lesson: lesson)
+            } else { Text("Урок больше недоступен. Обнови расписание и повтори поиск.") }
+        case .setting:
+            switch result.id {
+            case "cfg_theme", "cfg_wallpaper": AppearanceSettingsView()
+            case "cfg_dock": NavigationSettingsView()
+            case "cfg_notify": SettingsView()
+            case "cfg_gpa": StudySettingsView()
+            case "cfg_updates": ReleasesView()
+            default: SettingsView()
+            }
+        case .tab:
+            EmptyView()
         }
     }
 

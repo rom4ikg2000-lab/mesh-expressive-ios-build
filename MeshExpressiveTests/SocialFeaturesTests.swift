@@ -26,6 +26,11 @@ private final class SocialFeaturesMockURLProtocol: URLProtocol {
 }
 
 final class SocialFeaturesTests: XCTestCase {
+    func testClassListExportSortsAndNumbersNames() throws {
+        let json = #"[{"id":1,"lastName":"Яковлев","firstName":"Ян"},{"id":2,"lastName":"Андреева","firstName":"Анна"}]"#
+        let people = try JSONDecoder().decode([PersonSearchItemDTO].self, from: Data(json.utf8))
+        XCTAssertEqual(ClassListExport.text(people, className: "9А"), "Список класса 9А (2 уч.):\n1. Андреева Анна\n2. Яковлев Ян")
+    }
     override func tearDown() {
         SocialFeaturesMockURLProtocol.handler = nil
         super.tearDown()

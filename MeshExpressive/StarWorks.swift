@@ -1,17 +1,36 @@
 import SwiftUI
 
 enum WorkGroup: String { case available = "ACCESSIBLE", won = "WON" }
+enum GameWorkStatus { case incomplete, pending, completed }
 struct WorkPage: Decodable { let content: [GameWork] }
 struct GameWork: Decodable, Identifiable {
     let id: String
     let name, title, description: String?
     let points, coinsCount: Int?
     let isPointsAvailable: Bool?
+    let state: String?
+    let isCompleted: Bool?
+    let workSubType: WorkSubType?
     let materials: [Material]?
     struct Material: Decodable {
         let externalId, title, name: String?
     }
+    struct WorkSubType: Decodable { let id: Int?; let name: String? }
     var label: String { name ?? title ?? "Задание" }
+    var status: GameWorkStatus {
+        if let state {
+            if state == "ACCESSIBLE" && isPointsAvailable == true { return .pending }
+            if state == "ACCESSIBLE" && (materials ?? []).contains(where: { !($0.externalId ?? "").isEmpty }) { return .incomplete }
+            return .completed
+        }
+        if isCompleted == true { return .completed }
+        return (materials ?? []).contains(where: { !($0.externalId ?? "").isEmpty }) ? .incomplete : .pending
+    }
+    var completed: Bool { status == .completed }
+    var periodLabel: String? {
+        guard let id = workSubType?.id, id > 0 else { return nil }
+        return id == 1 ? "Задание дня" : "Задание недели"
+    }
 }
 
 extension Diary {
@@ -30,8 +49,12 @@ extension Diary {
     }
 
     func works(group: WorkGroup) async throws -> [GameWork] {
-        let url = try await worksURL().appendingPathComponent("search")
         let owner = student?.id
+        let selection = currentStudentGeneration
+        let session = currentSessionGeneration
+        let regionID = region.id
+        let url = try await worksURL().appendingPathComponent("search")
+        guard student?.id == owner, currentStudentGeneration == selection, currentSessionGeneration == session, region.id == regionID else { throw CancellationError() }
         var filters: [String: Any] = ["states": [group.rawValue], "workTypeIds": [0]]
         if let level = student?.class_level_id, level > 0 { filters["parallelIds"] = [level] }
         var page = 1
@@ -42,7 +65,7 @@ extension Diary {
             let data = try await schoolData(url, method: "POST", body: [
                 "pagination": ["pageNumber": page, "pageSize": 20], "filters": filters
             ])
-            guard student?.id == owner else { throw CancellationError() }
+            guard student?.id == owner, currentStudentGeneration == selection, currentSessionGeneration == session, region.id == regionID else { throw CancellationError() }
             let records = try JSONDecoder().decode(WorkPage.self, from: data).content
             let fresh = records.filter { seen.insert($0.id).inserted }
             items.append(contentsOf: fresh)
@@ -56,7 +79,12 @@ extension Diary {
               work.id.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
             throw AuthError.invalidResponse
         }
+        let owner = student?.id
+        let selection = currentStudentGeneration
+        let session = currentSessionGeneration
+        let regionID = region.id
         let url = try await worksURL().appendingPathComponent(work.id).appendingPathComponent("points")
+        guard student?.id == owner, currentStudentGeneration == selection, currentSessionGeneration == session, region.id == regionID else { throw CancellationError() }
         _ = try await schoolData(url, method: "PATCH")
     }
 }
@@ -83,6 +111,7 @@ struct GameWorksView: View {
     @State private var revision = UUID()
     @State private var activeWork: String?
     @State private var message: String?
+    @AppStorage(StudyPreferences.key) private var preferencesData = Data()
 
     var body: some View {
         List {
@@ -91,12 +120,19 @@ struct GameWorksView: View {
                 Text("Завершённые").tag(WorkGroup.won)
             }.pickerStyle(.segmented)
             LoadedRows(fetch: { try await diary.works(group: group) }) { works in
-                if works.isEmpty {
-                    Text(group == .available ? "Доступных заданий пока нет." : "Завершённых заданий пока нет.")
+                let visible = StudyPreferences.decode(preferencesData).hideCompletedQuests ? works.filter { group != .won && !$0.completed } : works
+                if visible.isEmpty {
+                    Text(!works.isEmpty ? "Выполненные задания скрыты настройкой." : (group == .available ? "Доступных заданий пока нет." : "Завершённых заданий пока нет."))
                         .foregroundStyle(.secondary)
                 }
-                ForEach(works) { work in
+                ForEach(visible) { work in
                     Section {
+                        if let period = work.periodLabel { Label(period, systemImage: "calendar").font(.caption).foregroundStyle(.secondary) }
+                        switch group == .won ? .completed : work.status {
+                        case .incomplete: Label("Нужно выполнить", systemImage: "circle").font(.caption).foregroundStyle(.secondary)
+                        case .pending: Label("Можно получить звёзды", systemImage: "star.circle").font(.caption).foregroundStyle(.secondary)
+                        case .completed: Label("Выполнено", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+                        }
                         if let description = work.description { Text(description) }
                         if let amount = work.points ?? work.coinsCount {
                             LabeledContent("Награда", value: "\(amount) ★")

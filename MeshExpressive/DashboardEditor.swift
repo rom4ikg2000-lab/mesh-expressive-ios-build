@@ -41,19 +41,18 @@ struct DashboardLayout: Codable, Equatable {
     var order: [DashboardBlock] = DashboardBlock.allCases
     var hidden: Set<DashboardBlock> = []
 
-    private static let key = "mesh_dashboard_layout_v1"
+    static let key = "mesh_dashboard_layout_v1"
+
+    static func decode(_ data: Data) -> DashboardLayout {
+        guard var layout = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        var seen = Set<DashboardBlock>()
+        layout.order = layout.order.filter { seen.insert($0).inserted }
+        for block in DashboardBlock.allCases where !layout.order.contains(block) { layout.order.append(block) }
+        return layout
+    }
 
     static func load() -> DashboardLayout {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode(DashboardLayout.self, from: data) else {
-            return DashboardLayout()
-        }
-        // Новые блоки, добавленные в приложение позже, дописываем в конец.
-        var layout = decoded
-        for block in DashboardBlock.allCases where !layout.order.contains(block) {
-            layout.order.append(block)
-        }
-        return layout
+        decode(UserDefaults.standard.data(forKey: key) ?? Data())
     }
 
     func save() {

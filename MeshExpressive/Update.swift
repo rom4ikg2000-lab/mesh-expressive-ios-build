@@ -183,10 +183,24 @@ enum UpdateChecker {
 
     /// Здесь хранится тег, из которого собрана текущая версия. Если он совпадает
     /// с последним релизом — обновление уже установлено, показывать нечего.
-    static func isNewer(_ release: AppRelease) -> Bool {
-        let current = MeshConfig.buildTag
-        guard !current.isEmpty else { return true }
-        return release.tag_name != current
+    static func isNewer(_ release: AppRelease, installedTag: String = MeshConfig.buildTag, installedVersion: String = currentVersion) -> Bool {
+        guard release.tag_name != installedTag else { return false }
+        if let version = versionInTag(release.tag_name), let installed = parseVersion(installedVersion), version.lexicographicallyPrecedes(installed) {
+            return false
+        }
+        return true
+    }
+
+    static func parseVersion(_ value: String) -> [Int]? {
+        let pieces = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard pieces.count == 3, pieces.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+              let a = Int(pieces[0]), let b = Int(pieces[1]), let c = Int(pieces[2]) else { return nil }
+        return [a, b, c]
+    }
+
+    static func versionInTag(_ tag: String) -> [Int]? {
+        guard let match = tag.range(of: #"^ios-\d+\.\d+\.\d+(?=-|$)"#, options: .regularExpression) else { return nil }
+        return parseVersion(String(tag[match].dropFirst(4)))
     }
 
     static var skippedTag: String? {

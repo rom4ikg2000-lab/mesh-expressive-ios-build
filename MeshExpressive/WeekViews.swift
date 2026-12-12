@@ -42,9 +42,13 @@ private func dayCaption(_ date: Date, pattern: String) -> String {
 private struct WeekHeader: View {
     @Binding var day: Date
     @Binding var mode: PlannerMode
+    var daysWithLessons: Set<String>? = nil
     @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @AppStorage(DynamicPalette.key) private var dynamicPalette = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showCalendar = false
-    private var accent: Color { (ExpressiveAccent(rawValue: accentRaw) ?? .indigo).primaryColor }
+    private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
+    private var accent: Color { let _ = accentRaw; let _ = dynamicPalette; return palette.primary }
     private var week: SchoolWeek { SchoolWeek(containing: day) }
     private let weekdays = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"]
 
@@ -64,7 +68,8 @@ private struct WeekHeader: View {
                 arrow("chevron.right", "Следующая неделя", 1)
             }
             HStack(spacing: 3) {
-                ForEach(Array(week.days.enumerated()), id: \.offset) { index, date in
+                let visibleDays = StudyPreferences.visibleWeekdays(week.days, dayKeysWithLessons: daysWithLessons, selected: day, calendar: week.calendar)
+                ForEach(Array(week.days.enumerated()).filter { visibleDays.contains($0.element) }, id: \.offset) { index, date in
                     let chosen = week.calendar.isDate(date, inSameDayAs: day)
                     let today = week.calendar.isDateInToday(date)
                     Button {
@@ -76,7 +81,7 @@ private struct WeekHeader: View {
                             Text("\(week.calendar.component(.day, from: date))").font(.headline.monospacedDigit())
                         }
                         .frame(maxWidth: .infinity, minHeight: 47)
-                        .foregroundStyle(chosen ? Color.white : index == 6 ? Color.red : Color.primary)
+                        .foregroundStyle(chosen ? palette.onPrimary : index == 6 ? Color.red : Color.primary)
                         .background(chosen ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 13))
                         .overlay { if today { RoundedRectangle(cornerRadius: 13).stroke(accent, lineWidth: 1.5) } }
                     }.buttonStyle(.plain)
@@ -141,12 +146,18 @@ struct WeeklyScheduleView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var mode = PlannerMode.day
     @State private var showVacations = false
+    @AppStorage(StudyPreferences.key) private var preferencesData = Data()
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
+    private var preferences: StudyPreferences { StudyPreferences.decode(preferencesData) }
+    private var visibleLessons: [Lesson] {
+        preferences.visibleLessons(diary.lessons)
+    }
 
     var body: some View {
         List {
-            WeekHeader(day: $diary.selectedDay, mode: $mode)
+            WeekHeader(day: $diary.selectedDay, mode: $mode,
+                       daysWithLessons: preferences.hideEmptyScheduleDays && diary.weekRequest != nil && diary.loadedSchedule == diary.weekRequest ? Set(visibleLessons.compactMap(\.dayKey)) : nil)
                 .padding(.vertical, 8)
                 .listRowBackground(palette.surfaceContainerLow)
                 VacationsBannerRow(showSheet: $showVacations)
@@ -157,9 +168,14 @@ struct WeeklyScheduleView: View {
                     PlannerProblem(message: "Расписание не загрузилось. \(error)", retry: diary.refreshWeek)
                 } else {
                     let dates = mode == .day ? [diary.selectedDay] : SchoolWeek(containing: diary.selectedDay).days
+                    if mode == .week && preferences.hideEmptyScheduleDays && !dates.contains(where: { date in visibleLessons.contains { $0.dayKey == SchoolWeek.key(date) } }) {
+                        ExpressiveEmptyState(icon: "calendar.badge.clock", title: "Занятий нет", subtitle: "На этой неделе нет видимых уроков")
+                            .listRowBackground(Color.clear)
+                    }
                     ForEach(dates, id: \.self) { date in
                         let key = SchoolWeek.key(date)
-                        let lessons = diary.lessons.filter { $0.dayKey == key }
+                        let lessons = visibleLessons.filter { $0.dayKey == key }
+                        if !preferences.hideEmptyScheduleDays || mode == .day || !lessons.isEmpty {
                         Section {
                             if lessons.isEmpty {
                                 ExpressiveEmptyState(
@@ -170,13 +186,14 @@ struct WeeklyScheduleView: View {
                                 .listRowBackground(Color.clear)
                             }
                             ForEach(Array(lessons.enumerated()), id: \.offset) { index, lesson in
-                                NavigationLink { LessonView(lesson: lesson) } label: { ScheduleCard(lesson: lesson, number: index + 1) }
+                                NavigationLink { LessonView(lesson: lesson) } label: { ScheduleCard(lesson: lesson, number: index + 1, compact: preferences.compactSchedule) }
                                     .listRowBackground(palette.surfaceContainerLow)
                             }
                         } header: {
                             Text(capitalizedFirst(dayCaption(date, pattern: "EEEE, d MMMM"))).textCase(nil)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.onSurfaceVariant)
+                        }
                         }
                     }
                 }
@@ -194,15 +211,16 @@ private struct ScheduleCard: View {
     @Environment(\.colorScheme) private var colorScheme
     let lesson: Lesson
     let number: Int
+    var compact = false
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
     var body: some View {
         HStack(spacing: 12) {
             Text("\(number)")
                 .font(.caption.weight(.bold).monospacedDigit())
-                .foregroundStyle(lesson.cancelled ? palette.onSurfaceVariant : .white)
+                .foregroundStyle(lesson.cancelled ? palette.onSurfaceVariant : palette.onPrimary)
                 .frame(width: 28, height: 28)
                 .background(lesson.cancelled ? palette.surfaceContainerHigh : palette.primary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: compact ? 2 : 6) {
                 if let begin = lesson.begin_time {
                     Text([begin, lesson.end_time].compactMap { $0 }.joined(separator: " – "))
                         .font(.caption.monospacedDigit().weight(.medium))
@@ -210,7 +228,19 @@ private struct ScheduleCard: View {
                 }
                 Text(lesson.subject_name ?? "Занятие").font(.headline)
                     .strikethrough(lesson.cancelled).fixedSize(horizontal: false, vertical: true)
-                if let teacher = lesson.teacherName, !teacher.isEmpty {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    if lesson.isOngoing(at: context.date) {
+                        Label("Идёт сейчас", systemImage: "clock.fill").font(.caption.weight(.semibold)).foregroundStyle(palette.primary)
+                    }
+                }
+                if lesson.isControlWork {
+                    Label(lesson.lessonFormName ?? "Контрольная работа", systemImage: "doc.text")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                }
+                if !compact, let topic = lesson.topic, !topic.isEmpty {
+                    Text(topic).font(.caption).foregroundStyle(palette.onSurfaceVariant).lineLimit(2)
+                }
+                if !compact, let teacher = lesson.teacherName, !teacher.isEmpty {
                     Text(teacher).font(.subheadline).foregroundStyle(palette.onSurfaceVariant)
                 }
                 HStack(spacing: 12) {
@@ -218,7 +248,21 @@ private struct ScheduleCard: View {
                     if let count = lesson.homeworkCount, count > 0 { Label("ДЗ · \(count)", systemImage: "book") }
                     if lesson.cancelled { Text("Отменено").foregroundStyle(.red) }
                 }.font(.caption).foregroundStyle(palette.onSurfaceVariant)
-            }.padding(.vertical, 5)
+                if !compact, let preview = lesson.homeworkPreview, !preview.isEmpty {
+                    Text("ДЗ: \(preview)").font(.caption).foregroundStyle(palette.onSurfaceVariant).lineLimit(3)
+                }
+            }.padding(.vertical, compact ? 0 : 5)
+            Spacer(minLength: 0)
+            if let mark = lesson.marks.first, let value = mark.value, !value.isEmpty {
+                let colors = ExpressivePalette.markColors(for: value, scheme: colorScheme)
+                VStack(spacing: 2) {
+                    Text(value).font(.subheadline.bold()).foregroundStyle(colors.fg)
+                    if let weight = mark.weight, weight > 1 { Text("×\(weight, specifier: "%.1f")").font(.caption2).foregroundStyle(colors.fg) }
+                }
+                .frame(minWidth: 32, minHeight: 32)
+                .background(colors.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityLabel("Оценка \(value)")
+            }
         }
     }
 }
@@ -232,6 +276,7 @@ struct HomeworkListView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var mode = PlannerMode.week
     @State private var filter = HomeworkFilter.all
+    @AppStorage(StudyPreferences.key) private var preferencesData = Data()
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
@@ -268,7 +313,7 @@ struct HomeworkListView: View {
 
     @ViewBuilder private var homeworkSections: some View {
         let dates = mode == .day ? [diary.selectedDay] : SchoolWeek(containing: diary.selectedDay).days
-        let filtered = diary.homeworks.filter { item in
+        let filtered = StudyPreferences.decode(preferencesData).visibleHomeworks(diary.homeworks).filter { item in
             switch filter {
             case .all: return true
             case .active: return item.is_done != true

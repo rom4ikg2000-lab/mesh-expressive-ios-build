@@ -76,12 +76,12 @@ struct StudyPreferences: Codable, Equatable {
 
     static let key = "mesh_study_preferences_v1"
 
+    static func decode(_ data: Data) -> StudyPreferences {
+        (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
+    }
+
     static func load() -> StudyPreferences {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode(StudyPreferences.self, from: data) else {
-            return StudyPreferences()
-        }
-        return decoded
+        decode(UserDefaults.standard.data(forKey: key) ?? Data())
     }
 
     func save() {
@@ -102,7 +102,51 @@ struct StudyPreferences: Codable, Equatable {
     }
 }
 
+extension Lesson {
+    var isExtraActivity: Bool {
+        let source = eventSource?.uppercased()
+        return source == "AE" || source == "EC"
+    }
+
+    func isOngoing(at now: Date, timeZone: TimeZone = .current) -> Bool {
+        guard !cancelled, let dayKey, let begin_time, let end_time,
+              dayKey.count == 10, begin_time.count == 5, end_time.count == 5 else { return false }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        formatter.isLenient = false
+        let startText = "\(dayKey) \(begin_time)"
+        let endText = "\(dayKey) \(end_time)"
+        guard let start = formatter.date(from: startText), formatter.string(from: start) == startText,
+              var end = formatter.date(from: endText), formatter.string(from: end) == endText else { return false }
+        if end < start {
+            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: end) else { return false }
+            end = nextDay
+        }
+        return start <= now && now < end
+    }
+}
+
 extension StudyPreferences {
+    func visibleLessons(_ lessons: [Lesson]) -> [Lesson] {
+        lessons.filter { !hideExtraActivities || !$0.isExtraActivity }
+    }
+
+    func visibleHomeworks(_ homeworks: [Homework]) -> [Homework] {
+        homeworks.filter { !hideCompletedHomework || $0.is_done != true }
+    }
+
+    static func visibleWeekdays(_ days: [Date], dayKeysWithLessons: Set<String>?, selected: Date, today: Date = Date(), calendar: Calendar = .current) -> [Date] {
+        guard let dayKeysWithLessons else { return days }
+        return days.filter { date in
+            dayKeysWithLessons.contains(SchoolWeek.key(date)) || calendar.isDate(date, inSameDayAs: today) || calendar.isDate(date, inSameDayAs: selected)
+        }
+    }
+
     /// Полугодия для 10–11 классов, четверти для остальных — как в DateUtils.
     static func fallbackMode(className: String) -> StudyPeriodMode {
         let digits = className.prefix { $0.isNumber }

@@ -2,6 +2,16 @@ import XCTest
 @testable import MeshExpressive
 
 final class UpdateVerificationTests: XCTestCase {
+    func testLocalNewerVersionDoesNotOfferAnOlderPublishedRelease() {
+        func release(_ tag: String) -> AppRelease {
+            AppRelease(id: 1, tag_name: tag, name: nil, body: nil, published_at: "2026-12-11T00:00:00Z", draft: false, assets: [])
+        }
+        XCTAssertFalse(UpdateChecker.isNewer(release("ios-2.10.1-release"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertTrue(UpdateChecker.isNewer(release("ios-2.10.3-release"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertTrue(UpdateChecker.isNewer(release("ios-2.10.2-final"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertTrue(UpdateChecker.isNewer(release("legacy-release"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertNil(UpdateChecker.versionInTag("v2.10.3"))
+    }
     private let abcHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
     func testDigestValidation() {

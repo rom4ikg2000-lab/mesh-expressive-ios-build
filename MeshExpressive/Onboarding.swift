@@ -244,7 +244,7 @@ struct OnboardingOverlay: View {
             HStack(spacing: 10) {
                 Image(systemName: step.icon)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.onPrimary)
                     .frame(width: 36, height: 36)
                     .background(palette.primary, in: Circle())
                 Text(step.title).font(.headline)
@@ -275,7 +275,7 @@ struct OnboardingOverlay: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(palette.primary, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.onPrimary)
                     .buttonStyle(.plain)
             }
         }

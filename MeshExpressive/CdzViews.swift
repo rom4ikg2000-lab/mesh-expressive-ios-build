@@ -235,7 +235,7 @@ struct CdzSolveView: View {
                         Text(String(index + 1))
                             .font(.caption.weight(.semibold))
                             .frame(width: 30, height: 30)
-                            .foregroundStyle(index == model.current ? Color.white : Color.primary)
+                            .foregroundStyle(index == model.current ? palette.onPrimary : Color.primary)
                             .background(
                                 index == model.current
                                     ? palette.primary

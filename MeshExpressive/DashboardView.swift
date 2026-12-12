@@ -5,6 +5,8 @@ struct DashboardView: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
     @AppStorage("amoled_dark") private var amoledDark = false
+    @AppStorage(StudyPreferences.key) private var preferencesData = Data()
+    @AppStorage(DashboardLayout.key) private var dashboardLayoutData = Data()
 
     @Binding var selectedTab: Int
     @State private var tomorrowMode = false
@@ -42,7 +44,8 @@ struct DashboardView: View {
 
     private var dayLessons: [Lesson] {
         let key = SchoolWeek.key(targetDay)
-        return diary.lessons.filter { $0.dayKey == key }
+        let prefs = StudyPreferences.decode(preferencesData)
+        return prefs.visibleLessons(diary.lessons).filter { $0.dayKey == key }
     }
 
     private var upcomingHomeworks: [Homework] {
@@ -62,7 +65,7 @@ struct DashboardView: View {
             .padding(.top, 12)
             .padding(.bottom, 28)
         }
-        .background(palette.surface.ignoresSafeArea())
+        .background { ExpressiveWallpaperBackground() }
         .navigationTitle("Главная")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -91,7 +94,7 @@ struct DashboardView: View {
 
     // MARK: - Блоки
 
-    private var layout: DashboardLayout { DashboardLayout.load() }
+    private var layout: DashboardLayout { DashboardLayout.decode(dashboardLayoutData) }
 
     private var dashboardBlocks: [DashboardBlock] {
         layout.visible(college: diary.region.isCollege)
@@ -142,7 +145,7 @@ struct DashboardView: View {
     private var heroCard: some View {        HStack(spacing: 16) {
             Text(initials)
                 .font(.title2.bold())
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.onPrimary)
                 .frame(width: 62, height: 62)
                 .background(palette.primary, in: Cookie7Shape())
             VStack(alignment: .leading, spacing: 6) {
@@ -333,7 +336,7 @@ struct DashboardView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.title2)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onPrimary)
                         .frame(width: 42, height: 42)
                         .background(palette.primary, in: Circle())
                     Text("Активных заданий нет — всё сделано!")
