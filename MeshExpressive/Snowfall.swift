@@ -67,12 +67,12 @@ struct SnowSettings: Codable, Equatable {
 
     static let key = "mesh_snow_settings_v1"
 
+    static func decode(_ data: Data) -> SnowSettings {
+        (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
+    }
+
     static func load() -> SnowSettings {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode(SnowSettings.self, from: data) else {
-            return SnowSettings()
-        }
-        return decoded
+        decode(UserDefaults.standard.data(forKey: key) ?? Data())
     }
 
     func save() {

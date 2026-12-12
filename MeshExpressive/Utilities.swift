@@ -15,7 +15,7 @@ struct ExtractedLink: Equatable {
 
 enum LinkUtils {
     /// Шаблон из LinkUtils.kt: явные схемы и «голые» домены с известной зоной.
-    private static let pattern = #"(?:https?://|www\.)[^\s<>"'\u{00AB}\u{00BB}]+|(?:(?<=^)|(?<=[\s(\[\u{00AB}"']))(?:[a-zA-Z0-9-]+\.)+(?:[a-zA-Z]{2,10}/[^\s<>"'\u{00AB}\u{00BB}]*|(?:ru|com|org|net|edu|gov|su|io|me|be|cc|tv|by|kz|info|pro|site|online|app|dev|gle|ly|рф)(?=$|[\s.,;:!?)\]\u{00BB}"']))"#
+    private static let pattern = #"(?:https?://|www\.)[^\s<>"'«»]+|(?:(?<=^)|(?<=[\s(\[«"']))(?:[a-zA-Z0-9-]+\.)+(?:[a-zA-Z]{2,10}/[^\s<>"'«»]*|(?:ru|com|org|net|edu|gov|su|io|me|be|cc|tv|by|kz|info|pro|site|online|app|dev|gle|ly|рф)(?=$|[\s.,;:!?)\]»"']))"#
 
     private static let regex: NSRegularExpression? = {
         try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
@@ -43,7 +43,7 @@ enum LinkUtils {
             links.append(
                 ExtractedLink(
                     start: start,
-                    end: start + trimmed.count,
+                    end: start + trimmed.utf16.count,
                     displayURL: trimmed,
                     targetURL: normalizeUrl(trimmed)
                 )

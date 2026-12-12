@@ -3,15 +3,21 @@ on: [workflow_dispatch]
 # Новый запуск отменяет предыдущий: macOS-раннеров мало, и устаревшая
 # сборка не должна держать очередь, пока идёт работа над следующим коммитом.
 concurrency:
-  group: build-ios
+  group: build-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/xcodegen-install"
+          "$RUNNER_TEMP/xcodegen/install.sh" "$RUNNER_TEMP/xcodegen-install"
+          echo "$RUNNER_TEMP/xcodegen-install/bin" >> "$GITHUB_PATH"
       - name: Generate app icon
         run: swift make-icon.swift
       - name: Generate project

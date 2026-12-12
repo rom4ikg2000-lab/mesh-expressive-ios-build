@@ -16,7 +16,7 @@ struct MeshWidgetProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (MeshWidgetEntry) -> Void) {
-        completion(MeshWidgetEntry(date: Date(), snapshot: WidgetStore.load() ?? .placeholder))
+        completion(MeshWidgetEntry(date: Date(), snapshot: context.isPreview ? (WidgetStore.load() ?? .placeholder) : WidgetStore.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<MeshWidgetEntry>) -> Void) {
@@ -32,7 +32,7 @@ struct MeshCountdownProvider: TimelineProvider {
         MeshWidgetEntry(date: Date(), snapshot: .placeholder)
     }
     func getSnapshot(in context: Context, completion: @escaping (MeshWidgetEntry) -> Void) {
-        completion(MeshWidgetEntry(date: Date(), snapshot: WidgetStore.load() ?? .placeholder))
+        completion(MeshWidgetEntry(date: Date(), snapshot: context.isPreview ? (WidgetStore.load() ?? .placeholder) : WidgetStore.load()))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<MeshWidgetEntry>) -> Void) {
         let snapshot = WidgetStore.load()
@@ -190,12 +190,16 @@ struct HomeworkWidgetView: View {
                 Image(systemName: "checklist").font(.caption).foregroundStyle(Color.accentColor)
                 Text("Домашка").font(.caption.bold())
                 Spacer()
-                Text(String(entry.snapshot?.homeworkCount ?? 0)).font(.caption.bold()).foregroundStyle(Color.accentColor)
+                Text(entry.snapshot?.homeworkLoaded == true ? String(entry.snapshot?.homeworkCount ?? 0) : "—").font(.caption.bold()).foregroundStyle(Color.accentColor)
             }
-            if let subjects = entry.snapshot?.homeworkSubjects, !subjects.isEmpty {
+            if entry.snapshot?.homeworkLoaded != true {
+                Text("Открой приложение для загрузки данных").font(.caption2).foregroundStyle(.secondary)
+            } else if let subjects = entry.snapshot?.homeworkSubjects, !subjects.isEmpty {
                 ForEach(subjects, id: \.self) { subject in
                     Text("· \(subject)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
+            } else if (entry.snapshot?.homeworkCount ?? 0) > 0 {
+                Text("Открой приложение, чтобы увидеть задания").font(.caption2).foregroundStyle(.secondary)
             } else {
                 Text("Всё сдано").font(.caption2).foregroundStyle(.secondary)
             }
@@ -410,7 +414,8 @@ private extension WidgetSnapshot {
             ],
             homeworkCount: 3,
             homeworkSubjects: ["Алгебра", "История"],
-            updatedAt: Date()
+            updatedAt: Date(),
+            homeworkLoaded: true
         )
     }
 }

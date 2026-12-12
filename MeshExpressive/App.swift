@@ -69,6 +69,11 @@ struct Lesson: Decodable, Identifiable {
     var teacherName: String?
     var homeworkCount: Int?
     var eventSource: String? = nil
+    var topic: String? = nil
+    var homeworkPreview: String? = nil
+    var marks: [LessonMark] = []
+    var isControlWork = false
+    var lessonFormName: String? = nil
     enum CodingKeys: String, CodingKey { case id, subject_name, begin_time, end_time, room_name }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -86,11 +91,16 @@ struct Lesson: Decodable, Identifiable {
         end_time = event.finish_at.map { String($0.dropFirst(11).prefix(5)) }
         room_name = event.room_number ?? event.room_name
         dayKey = event.start_at.map { String($0.prefix(10)) }
-        cancelled = event.cancelled == true
+        cancelled = event.cancelled == true || event.is_missed_lesson == true
         let teacher = event.teacher ?? event.author
         teacherName = [teacher?.last_name, teacher?.first_name].compactMap { $0 }.joined(separator: " ")
         homeworkCount = event.homework?.total_count
         eventSource = event.source ?? ""
+        topic = event.lesson_theme
+        homeworkPreview = event.homework?.descriptions?.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
+        marks = event.marks ?? []
+        lessonFormName = event.lesson_form?.name
+        isControlWork = ["THEMATIC_TEST", "MODULE_TEST"].contains(event.course_lesson_type ?? "") || (event.lesson_form?.name?.localizedCaseInsensitiveContains("контрольн") ?? false)
     }
 }
 struct CalendarEvents: Decodable { let response: [CalendarEvent]? }
@@ -99,7 +109,11 @@ struct CalendarEvent: Decodable {
     let subject_name: String?; let title: String?; let room_number: String?; let room_name: String?
     let lesson_theme: String?; let cancelled: Bool?
     let teacher: LessonTeacher?; let author: LessonTeacher?; let homework: CalendarHomework?; let marks: [LessonMark]?
+    var is_missed_lesson: Bool? = nil
+    var course_lesson_type: String? = nil
+    var lesson_form: LessonForm? = nil
 }
+struct LessonForm: Decodable { let name: String? }
 struct CalendarHomework: Decodable { let descriptions: [String]?; let total_count: Int?; let execute_count: Int? }
 struct LessonTeacher: Decodable { let first_name: String?; let last_name: String?; let middle_name: String? }
 struct LessonDetail: Decodable {
@@ -116,7 +130,19 @@ struct LessonDetail: Decodable {
 }
 struct LessonInner: Decodable { let lesson_topic: String?; let additional_materials: [LessonMaterial]? }
 struct LessonHomework: Decodable { let homework: String?; let is_done: Bool?; let additional_materials: [LessonMaterial]? }
-struct LessonMark: Decodable { let value: String?; let weight: Double?; let comment: String?; let control_form_name: String? }
+struct LessonMark: Decodable {
+    let value: String?; let weight: Double?; let comment: String?; let control_form_name: String?
+    enum CodingKeys: String, CodingKey { case value, weight, comment, control_form_name }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let text = try? container.decode(String.self, forKey: .value) { value = text }
+        else if let number = try? container.decode(Double.self, forKey: .value) { value = number.rounded() == number ? String(format: "%.0f", number) : String(number) }
+        else { value = nil }
+        weight = try container.decodeIfPresent(Double.self, forKey: .weight)
+        comment = try container.decodeIfPresent(String.self, forKey: .comment)
+        control_form_name = try container.decodeIfPresent(String.self, forKey: .control_form_name)
+    }
+}
 struct LessonMaterial: Decodable { let title: String?; let type_name: String?; let urls: [LessonMaterialURL]? }
 struct LessonMaterialURL: Decodable { let url: String?; let type: String? }
 struct Homework: Decodable, Identifiable {
@@ -131,7 +157,7 @@ struct Homework: Decodable, Identifiable {
     var id: Int64 { homework_entry_student_id ?? 0 }
 }
 struct HomeworkAttachment: Decodable { let id: Int64?; let file_id: Int64?; let name: String?; let file_name: String?; let link: String?; let url: String? }
-struct Mark: Decodable, Identifiable {
+struct Mark: Codable, Identifiable {
     let id: Int64
     let value: String?
     let subject_name: String?
@@ -139,8 +165,13 @@ struct Mark: Decodable, Identifiable {
     let control_form_name: String?
     let weight: Double?
     let subject_id: Int64?
+    var is_exam: Bool? = nil
+    var is_point: Bool? = nil
+    var point_date: String? = nil
+    var comment: String? = nil
+    var created_at: String? = nil
 }
-struct SubjectAverage: Decodable, Identifiable {
+struct SubjectAverage: Codable, Identifiable {
     let subject_id: Int64?
     let subject_name: String?
     let average: String?
@@ -235,6 +266,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 }
 
 @MainActor final class Diary: ObservableObject {
+    var lessonWorkIDs: [String: Int64] = [:]
     var notificationPollActive = false
     @Published var token: String? = SecureStore.load("mesh_token")
     @Published var region: RegionConfig = RegionRegistry.current
@@ -248,6 +280,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     @Published var sessionExpired = false
     @Published var students: [Student] = []
     @Published var student: Student?
+    @Published var avatarRevision = 0
     @Published var lessons: [Lesson] = []
     @Published var homeworks: [Homework] = []
     @Published var marks: [Mark] = []
@@ -286,16 +319,22 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     init(readSession: URLSession = .shared) { self.readSession = readSession }
     private var refreshTask: Task<String, Error>?
     private var refreshGeneration = 0
+    private var studentGeneration = 0
     private var sessionGeneration = 0
     private var profileID = SecureStore.load("profile_id") ?? "0"
     private let formatter: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f }()
 
     var currentSessionGeneration: Int { sessionGeneration }
+    var currentStudentGeneration: Int { studentGeneration }
     var currentProfileID: String { profileID }
     var portfolioCacheDirectory: URL { FileManager.default.temporaryDirectory.appendingPathComponent("portfolio-attachments", isDirectory: true) }
 
     var studyPeriods: [StudyPeriodOption] {
-        StudyPeriodResolver.resolve(subjects: subjects, corePeriods: corePeriods)
+        let mode = StudyPreferences.load().periodMode
+        let resolved = StudyPeriodResolver.resolve(subjects: subjects, corePeriods: corePeriods)
+        let core = StudyPeriodResolver.resolve(subjects: [], corePeriods: corePeriods)
+        let candidate = mode.keyword == nil || resolved.contains(where: { $0.title.lowercased().contains(mode.keyword ?? "") }) ? resolved : core
+        return StudyPeriodResolver.applyMode(mode, periods: candidate, today: SchoolWeek.key(Date()))
     }
 
     var selectedPeriod: StudyPeriodOption? {
@@ -312,7 +351,8 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     var scopedSubjects: [ScopedSubjectSummary] {
         let period = selectedPeriod
         let completed = latestCompletedPeriodID
-        return subjects.map { StudyPeriodResolver.scopeSubject($0, period: period, allMarks: marks, latestCompletedPeriodID: completed) }
+        let weighted = StudyPreferences.load().weightedGPA
+        return subjects.map { StudyPeriodResolver.scopeSubject($0, period: period, allMarks: marks, latestCompletedPeriodID: completed).applyingAverageMode(weighted: weighted) }
     }
 
     func refreshAccessToken() async throws -> String {
@@ -389,6 +429,8 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
 
     func logout() {
+        WidgetStore.clear()
+        studentGeneration += 1
         weekGeneration += 1
         loadedSchedule = nil
         loadedHomework = nil
@@ -404,6 +446,20 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         try? FileManager.default.removeItem(at: cacheDirectory)
         try? FileManager.default.removeItem(at: portfolioCacheDirectory)
         token = nil; students = []; student = nil; lessons = []; homeworks = []; marks = []; subjects = []; corePeriods = []; selectedPeriodID = nil; vacations = []; vacationsLoading = false; vacationsError = nil; attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; gameProfile = nil; servicesErrors = [:]; error = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; offline = false; busy = false
+    }
+
+    func selectStudent(id: Int64) {
+        guard student?.id != id, let next = students.first(where: { $0.id == id }) else { return }
+        refreshGeneration += 1
+        weekGeneration += 1
+        studentGeneration += 1
+        WidgetStore.clear()
+        student = next
+        loadedSchedule = nil; loadedHomework = nil; selectedPeriodID = nil
+        lessons = []; homeworks = []; marks = []; subjects = []; corePeriods = []; vacations = []
+        attendance = []; visits = []; rewards = []; events = []; mealBalance = nil; mealOrders = []; gameProfile = nil
+        vacationsError = nil; scheduleError = nil; homeworkError = nil; homeworkListError = nil; servicesErrors = [:]
+        Task { await refresh() }
     }
     private var cacheDirectory: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("diary-cache", isDirectory: true) }
     private func cacheURL(_ url: URL) -> URL {
@@ -646,9 +702,9 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     func refresh() async {
         guard let student else { return }
-        defer { publishWidgetSnapshot() }
         refreshGeneration += 1
         let generation = refreshGeneration
+        defer { if refreshGeneration == generation && self.student?.id == student.id { publishWidgetSnapshot() } }
         busy = true; error = nil; offline = false; defer { if refreshGeneration == generation { busy = false } }
         let date = Date(), id = String(student.id)
         if region.isGosuslugiProvider {
@@ -701,9 +757,9 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
     func refreshWeek() async {
         guard let student, let key = weekRequest else { return }
-        defer { publishWidgetSnapshot() }
         weekGeneration += 1
         let generation = weekGeneration
+        defer { if weekGeneration == generation && weekRequest == key { publishWidgetSnapshot() } }
         let week = SchoolWeek(containing: selectedDay)
         if region.isGosuslugiProvider {
             let intervals = GosuslugiIntervalHelper.intervalIDs(from: week.days[0], to: week.days[6])
@@ -937,7 +993,10 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     func refreshServices(section: String) async {
         serviceLoading = true; defer { serviceLoading = false }
         guard let student else { return }
-        defer { publishWidgetSnapshot() }
+        let session = currentSessionGeneration
+        let selection = studentGeneration
+        func current() -> Bool { self.student?.id == student.id && currentSessionGeneration == session && studentGeneration == selection && !Task.isCancelled }
+        defer { if current() { publishWidgetSnapshot() } }
         guard let guid = student.contingent_guid, !guid.isEmpty else { servicesErrors["identity"] = "Профиль не содержит идентификатор ученика."; return }
         servicesErrors = [:]
         let date = Date()
@@ -949,21 +1008,22 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             var all: [VisitDay] = []
             for (from, to) in visitDateWindows(ending: date) {
                 let result: VisitResponse = try await get("/api/pass/entrances/v1/visit_durations", query: ["personId": guid, "from": formatter.string(from: from), "to": formatter.string(from: to)])
+                guard current() else { return }
                 all.append(contentsOf: result.payload ?? [])
             }
             visits = all.sorted { $0.date > $1.date }
         }
-        catch { servicesErrors["visits"] = error.localizedDescription } }
-        if section == "portfolio" { do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/rewards/list", query: ["size": "50"]); rewards = result.data ?? [] }
-        catch { servicesErrors["rewards"] = error.localizedDescription }
-        do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/events/list", query: ["size": "50"]); events = result.data ?? [] }
-        catch { servicesErrors["events"] = error.localizedDescription } }
-        if section == "meals" { do { let result: [MealBalance] = try await get("/api/food/meals/v3/clients/balance", query: ["clientIds": jsonArray]); mealBalance = result.first }
-        catch { servicesErrors["meals"] = error.localizedDescription }
-        do { let result: MealOrderResponse = try await get("/api/food/meals/v3/orders", query: ["clientId": jsonObject, "from": start, "to": end]); mealOrders = result.orders ?? [] }
-        catch { servicesErrors["orders"] = error.localizedDescription } }
-        if section == "game" { do { gameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid]) }
-        catch { servicesErrors["game"] = error.localizedDescription } }
+        catch { guard current() else { return }; servicesErrors["visits"] = error.localizedDescription } }
+        if section == "portfolio" { do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/rewards/list", query: ["size": "50"]); guard current() else { return }; rewards = result.data ?? [] }
+        catch { guard current() else { return }; servicesErrors["rewards"] = error.localizedDescription }
+        do { let result: PortfolioResponse = try await get("/api/portfolio/app/persons/\(guid)/events/list", query: ["size": "50"]); guard current() else { return }; events = result.data ?? [] }
+        catch { guard current() else { return }; servicesErrors["events"] = error.localizedDescription } }
+        if section == "meals" { do { let result: [MealBalance] = try await get("/api/food/meals/v3/clients/balance", query: ["clientIds": jsonArray]); guard current() else { return }; mealBalance = result.first }
+        catch { guard current() else { return }; servicesErrors["meals"] = error.localizedDescription }
+        do { let result: MealOrderResponse = try await get("/api/food/meals/v3/orders", query: ["clientId": jsonObject, "from": start, "to": end]); guard current() else { return }; mealOrders = result.orders ?? [] }
+        catch { guard current() else { return }; servicesErrors["orders"] = error.localizedDescription } }
+        if section == "game" { do { let result: GameProfile = try await get("/api/gamification/v1/profiles", query: ["personId": guid]); guard current() else { return }; gameProfile = result }
+        catch { guard current() else { return }; servicesErrors["game"] = error.localizedDescription } }
     }
 }
 
@@ -989,10 +1049,16 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 }
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var diary: Diary
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @AppStorage("amoled_dark") private var amoledDark = false
+    @AppStorage(DynamicPalette.key) private var dynamicPalette = false
+    @AppStorage(NavigationSettings.key) private var navigationData = Data()
+    @AppStorage(SnowSettings.key) private var snowData = Data()
     @State private var selectedTab = 0
+    @State private var profileTab: MeshTab = .profile
     @State private var showManualToken = false
     @State private var manualToken = ""
     @State private var customRegionURL = ""
@@ -1007,7 +1073,7 @@ struct ContentView: View {
             } else {
                 mainTabView
             }
-        }.tint((ExpressiveAccent(rawValue: accentRaw) ?? .indigo).primaryColor)
+        }.tint(dynamicPalette ? HctPaletteCache.palette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme, amoled: amoledDark).primary : (ExpressiveAccent(rawValue: accentRaw) ?? .indigo).primaryColor)
         .fullScreenCover(isPresented: $showOnboarding) {
             OnboardingOverlay(
                 onFinish: {
@@ -1114,7 +1180,7 @@ struct ContentView: View {
     /// Снегопад: в шапке — тонкая полоса сверху, иначе — по всему экрану,
     /// с опцией «перекрывать карточки» (полупрозрачный слой поверх интерфейса).
     @ViewBuilder private var snowLayer: some View {
-        let settings = SnowSettings.load()
+        let settings = SnowSettings.decode(snowData)
         if settings.enabled {
             if settings.mode == .header {
                 VStack {
@@ -1124,12 +1190,6 @@ struct ContentView: View {
                 .ignoresSafeArea()
             } else if settings.overCards {
                 SnowfallOverlay(settings: settings).ignoresSafeArea()
-            } else {
-                SnowfallOverlay(settings: settings)
-                    .opacity(0.85)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .zIndex(-1)
             }
         }
     }
@@ -1144,15 +1204,21 @@ struct ContentView: View {
                     NavigationStack { HomeworkListView() }
                         .tabItem { Label("Задания", systemImage: "checklist") }.tag(2)
                     NavigationStack { MarksScreen() }.tabItem { Label("Оценки", systemImage: "star.fill") }.tag(3)
-                    NavigationStack {
-                        ProfileView(pendingUpdate: $pendingUpdate, updateMessage: $updateMessage)
-                    }.tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
+                    NavigationStack { selectedProfileView.id(profileTab) }
+                        .tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
             }
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 88) }
-            ExpressiveTabBar(selected: $selectedTab)
+            let navigation = NavigationSettings.decode(navigationData)
+            let dock = navigation.resolvedDock(college: diary.region.isCollege)
+            ExpressiveTabBar(selected: $selectedTab, profileTab: $profileTab, tabs: dock, style: navigation.style)
                 .padding(.bottom, 12)
-            SearchFab { selectedTab = 0 }
-                .environmentObject(diary)
+            if navigation.showSearchFab || !dock.contains(.profile) {
+                SearchFab { tab in
+                    if tab.mainIndex == 4 { profileTab = tab }
+                    selectedTab = tab.mainIndex
+                }
+                    .environmentObject(diary)
+            }
             snowLayer
             if diary.sessionExpired {
                 SessionExpiredOverlay()
@@ -1175,6 +1241,22 @@ struct ContentView: View {
                     Text(updateMessage ?? "")
                 }
     }
+
+    @ViewBuilder private var selectedProfileView: some View {
+        switch profileTab {
+        case .meals: MealsScreen()
+        case .classmates: ClassmatesView()
+        case .attendance: AttendanceScreen()
+        case .portfolio: PortfolioView()
+        case .gifts: GiftsView()
+        case .rating: RankOverviewView()
+        case .softSkills: SoftSkillsView(diary: diary)
+        case .exams: ResultsView()
+        case .gradebook: GradebookView(diary: diary)
+        case .studentCard: StudentCardView()
+        default: ProfileView(pendingUpdate: $pendingUpdate, updateMessage: $updateMessage)
+        }
+    }
 }
 struct HomeworkRow: View {
     let homework: Homework
@@ -1196,6 +1278,7 @@ struct LessonView: View {
     @State private var error: String?
     var body: some View {
         List {
+            LessonWorkSection(lesson: lesson)
             if let error { Text(error).foregroundStyle(.red) }
             if let detail {
                 Section("Урок") {
@@ -1333,17 +1416,21 @@ struct SubjectDetail: View {
     @EnvironmentObject var diary: Diary
     let subject: SubjectAverage
     var period: StudyPeriodOption? = nil
-    @State private var target = 4.5
+    @State private var target = StudyPreferences.load().gpaTargetScore
     @State private var fetchedMarks: [Mark]?
     @State private var loadError: String?
     private var scoped: ScopedSubjectSummary {
-        StudyPeriodResolver.scopeSubject(subject, period: period, allMarks: fetchedMarks ?? diary.marks, latestCompletedPeriodID: diary.latestCompletedPeriodID)
+        StudyPeriodResolver.scopeSubject(subject, period: period, allMarks: fetchedMarks ?? diary.marks, latestCompletedPeriodID: diary.latestCompletedPeriodID).applyingAverageMode(weighted: StudyPreferences.load().weightedGPA)
     }
     private var relevantMarks: [Mark] { fetchedMarks ?? scoped.marks }
     private var projection: String {
         let values = relevantMarks.compactMap { mark -> (Double, Double)? in
-            guard let text = mark.value, let value = Double(text.replacingOccurrences(of: ",", with: ".")), (1...5).contains(value) else { return nil }
-            let weight = mark.weight ?? 1
+            let journal = JournalMark(mark)
+            let today = SchoolWeek.key(Date())
+            guard !journal.hasPointMarker || journal.isPointExpired(today: today) else { return nil }
+            let value = Double(journal.effectiveValue(today: today))
+            guard (2...5).contains(value) else { return nil }
+            let weight = StudyPreferences.load().weightedGPA ? (mark.weight ?? 1) : 1
             return weight > 0 ? (value, weight) : nil
         }
         guard !values.isEmpty else { return "Для расчёта нужны числовые оценки." }
@@ -1351,6 +1438,7 @@ struct SubjectDetail: View {
         let weightedSum = values.reduce(0) { $0 + $1.0 * $1.1 }
         let totalWeight = values.reduce(0) { $0 + $1.1 }
         guard weightedSum / totalWeight < target else { return "Целевой средний балл уже достигнут." }
+        guard target < 5 else { return "Для среднего 5,00 все числовые оценки должны быть пятёрками." }
         let n = Int(ceil((target * totalWeight - weightedSum) / (5 - target) - 1e-9))
         return "Потребуется пятёрок с весом 1: \(n)."
     }
@@ -1387,7 +1475,7 @@ struct SubjectDetail: View {
                 if fetchedMarks != nil {
                     NavigationLink("Смоделировать оценки") { GradeSimulationView(marks: relevantMarks, subject: subject) }
                 }
-                Stepper("Цель: \(target, specifier: "%.1f")", value: $target, in: 2.0...4.9, step: 0.1)
+                Stepper("Цель: \(target, specifier: "%.2f")", value: $target, in: 2.0...5.0, step: 0.1)
                 Text(projection).font(.subheadline).foregroundStyle(.secondary)
             }
         }.expressiveListStyle().navigationTitle(subject.subject_name ?? "Предмет").task(id: "\(subject.id)/\(period?.id ?? "")") {

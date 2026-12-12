@@ -2,11 +2,18 @@ name: Build iOS device app
 on: [workflow_dispatch]
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/xcodegen-install"
+          "$RUNNER_TEMP/xcodegen/install.sh" "$RUNNER_TEMP/xcodegen-install"
+          echo "$RUNNER_TEMP/xcodegen-install/bin" >> "$GITHUB_PATH"
       - run: swift make-icon.swift
       - run: xcodegen generate
       - run: xcodebuild -project MeshExpressive.xcodeproj -scheme MeshExpressive -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO build

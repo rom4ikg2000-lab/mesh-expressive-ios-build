@@ -13,6 +13,14 @@ struct ExamRecord: Decodable, Identifiable {
         let variant, scoreA, scoreB, scoreC, scoreD: Int?
         let url: String?
     }
+    var tagLabel: String {
+        let form = (formaGia ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !form.isEmpty else { return "Другое" }
+        if approbation == true && (form.localizedCaseInsensitiveCompare("ОГЭ") == .orderedSame || form.localizedCaseInsensitiveCompare("ЕГЭ") == .orderedSame) {
+            return "Пробный \(form.uppercased())"
+        }
+        return form
+    }
 }
 
 struct DiagnosticYear: Decodable {
@@ -41,6 +49,7 @@ struct ResultsView: View {
     @EnvironmentObject var diary: Diary
     @State private var section = ResultsSection.exams
     @State private var prepFilter = ExamPrepFilter.all
+    @State private var examTag = "Все"
     @State private var revision = UUID()
     var body: some View {
         List {
@@ -71,19 +80,37 @@ struct ResultsView: View {
                         return result.data.sorted { ($0.date ?? "") > ($1.date ?? "") }
                     }) { exams in
                         if exams.isEmpty { Text("Результатов государственных экзаменов пока нет.").foregroundStyle(.secondary) }
-                        ForEach(exams) { exam in
+                        if !exams.isEmpty {
+                            let tags = Array(Set(exams.map(\.tagLabel))).sorted()
+                            Section("Всего результатов: \(exams.count)") {
+                                Picker("Вид экзамена", selection: $examTag) {
+                                    Text("Все").tag("Все")
+                                    ForEach(tags, id: \.self) { Text($0).tag($0) }
+                                }
+                            }
+                        }
+                        let filtered = examTag == "Все" ? exams : exams.filter { $0.tagLabel == examTag }
+                        if filtered.isEmpty && !exams.isEmpty { Text("Результатов по выбранному виду нет.").foregroundStyle(.secondary) }
+                        ForEach(filtered) { exam in
                             NavigationLink { ExamDetail(exam: exam) } label: {
                                 VStack(alignment: .leading) {
                                     Text(exam.name ?? "Экзамен")
-                                    Text([exam.formaGia, exam.date.map(readableDate)].compactMap { $0 }.joined(separator: " · "))
+                                    Text([exam.tagLabel, exam.date.map(readableDate)].compactMap { $0 }.joined(separator: " · "))
                                         .font(.caption).foregroundStyle(.secondary)
+                                    if let result = exam.normalizedMarkValue, !result.isEmpty {
+                                        Text("Результат: \(result)").font(.caption.weight(.semibold))
+                                    } else if let result = exam.percentMarkValue {
+                                        Text("Выполнение: \(result)%").font(.caption.weight(.semibold))
+                                    }
                                 }
                             }
                         }
                     }.id("\(guid)/\(revision)")
                 }
             } else { Text("В профиле отсутствует идентификатор ученика.").foregroundStyle(.secondary) }
-        }.expressiveListStyle().navigationTitle("Результаты").refreshable { revision = UUID() }
+        }.expressiveListStyle().navigationTitle("Результаты")
+            .refreshable { revision = UUID() }
+            .onChange(of: diary.student?.id) { _ in examTag = "Все" }
     }
 }
 

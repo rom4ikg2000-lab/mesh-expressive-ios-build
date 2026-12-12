@@ -9,10 +9,11 @@ final class CdzTests: XCTestCase {
 
     func testChallengeAndPageURLFromLaunchLink() throws {
         let activity = "https://uchebnik.mos.ru/exam/challenge/987654?registration=reg-1&context=ctx"
-        let encoded = activity.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? activity
+        let encoded = activity.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? activity
         let launch = "https://uchebnik.mos.ru/exam?activity_url=\(encoded)"
         XCTAssertEqual(CdzParser.challenge(from: activity), "987654")
         XCTAssertEqual(CdzParser.challenge(from: launch), "987654")
+        XCTAssertNil(CdzParser.challenge(from: "https://uchebnik.mos.ru/exam?activity_url=invalid"))
         XCTAssertEqual(CdzParser.queryValue(launch, "activity_url"), activity)
         XCTAssertEqual(CdzParser.pageURL(from: launch), activity)
         XCTAssertNil(CdzParser.challenge(from: "https://uchebnik.mos.ru/exam/"))
@@ -133,6 +134,8 @@ final class CdzTests: XCTestCase {
         XCTAssertTrue(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/string", "string": "слово"]))
         XCTAssertTrue(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/single", "id": "a"]))
         XCTAssertTrue(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/table", "cells": ["0": ["1": ["x"]]]]))
+        XCTAssertFalse(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/table", "cells": ["0": ["1": [""]]]]))
+        XCTAssertTrue(CdzAnswerBuilder.hasAnswer(["@answer_type": "answer/string", "string": ["ответ"]]))
     }
 
     func testOrderMultipleKeepsServerOrderAndAppendsNewIDs() throws {

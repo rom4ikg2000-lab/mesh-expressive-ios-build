@@ -279,9 +279,15 @@ enum CdzParser {
     }
 
     static func challenge(from url: String) -> String? {
-        guard let range = url.range(of: #"/exam/challenge/([0-9]+)"#, options: .regularExpression) else { return nil }
-        let match = String(url[range])
-        return match.split(separator: "/").last.map(String.init)
+        // Ссылка запуска содержит настоящий адрес в percent-encoded activity_url.
+        // Сначала разбираем вложенный адрес, а прямую ссылку оставляем запасным вариантом.
+        let activity = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "activity_url" })?.value
+        for candidate in [activity, url] {
+            guard let candidate,
+                  let range = candidate.range(of: #"/exam/challenge/([0-9]+)"#, options: .regularExpression) else { continue }
+            return candidate[range].split(separator: "/").last.map(String.init)
+        }
+        return nil
     }
 
     static func pageURL(from startURL: String) -> String? {
@@ -813,6 +819,7 @@ enum CdzAnswerBuilder {
         if !answer.cdzStrings("ids").isEmpty { return true }
         if !answer.cdzString("id").isEmpty { return true }
         if !answer.cdzString("string").isEmpty { return true }
+        if !answer.cdzStrings("string").isEmpty { return true }
         if !(answer.cdzArray("number") ?? []).isEmpty { return true }
         if !answer.cdzString("number").isEmpty { return true }
         if !answer.cdzStrings("ids_order").isEmpty { return true }
@@ -820,6 +827,15 @@ enum CdzAnswerBuilder {
         if !answer.cdzStrings("option_ids").isEmpty { return true }
         if !(answer.cdzArray("groups") ?? []).isEmpty { return true }
         if !(answer.cdzArray("cells") ?? []).isEmpty { return true }
+        if let cells = answer.cdzDict("cells"), cells.values.contains(where: { value in
+            guard let row = CdzValue.dict(value) else { return false }
+            return row.values.contains { cell in
+                if let values = CdzValue.array(cell) {
+                    return values.contains { !CdzValue.string($0).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                }
+                return !CdzValue.string(cell).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }) { return true }
         if !(answer.cdzArray("text_position_answer") ?? []).isEmpty { return true }
         if !(answer.cdzArray("text_input_answer") ?? []).isEmpty { return true }
         if let match = answer.cdzDict("match"), !match.isEmpty { return true }

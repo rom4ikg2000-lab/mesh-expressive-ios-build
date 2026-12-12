@@ -370,9 +370,9 @@ extension Diary {
             decoder: decoder
         )
 
-        let orgId = student?.effectiveSchoolID
-            ?? teachers.first(where: { ($0.organization_id ?? 0) > 0 })?.organization_id
-            ?? 0
+        let studentOrgID: Int64? = student.flatMap { $0.effectiveSchoolID }
+        let teacherOrgID: Int64? = teachers.compactMap { $0.organization_id }.first { $0 > 0 }
+        let orgId: Int64 = studentOrgID ?? teacherOrgID ?? 0
 
         var surveyQuery = [URLQueryItem(name: "student_person_id", value: studentPersonId)]
         if let resolvedPeriodId {
@@ -397,7 +397,7 @@ extension Diary {
         for teacher in teachers {
             let tid = teacher.resolvedID
             guard tid > 0 else { continue }
-            let tOrgId = (teacher.organization_id ?? 0) > 0 ? teacher.organization_id! : orgId
+            let tOrgId = teacher.organization_id.flatMap { $0 > 0 ? $0 : nil } ?? orgId
             var tQuery = [URLQueryItem(name: "student_person_id", value: studentPersonId), URLQueryItem(name: "staff_id", value: String(tid))]
             if let resolvedPeriodId { tQuery.append(URLQueryItem(name: "period_id", value: String(resolvedPeriodId))) }
             if tOrgId > 0 { tQuery.append(URLQueryItem(name: "organization_id", value: String(tOrgId))) }

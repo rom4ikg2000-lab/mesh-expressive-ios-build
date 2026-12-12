@@ -26,6 +26,12 @@ private final class ExamPrepMockURLProtocol: URLProtocol {
 }
 
 final class ExamPrepTests: XCTestCase {
+    func testExamTagsDistinguishPracticeFromOfficial() throws {
+        func exam(_ text: String) throws -> ExamRecord { try JSONDecoder().decode(ExamRecord.self, from: Data(text.utf8)) }
+        XCTAssertEqual(try exam(#"{"id":1,"formaGia":"ОГЭ","approbation":true}"#).tagLabel, "Пробный ОГЭ")
+        XCTAssertEqual(try exam(#"{"id":2,"formaGia":"ЕГЭ"}"#).tagLabel, "ЕГЭ")
+        XCTAssertEqual(try exam(#"{"id":3}"#).tagLabel, "Другое")
+    }
     func testCatalogDecodesArrayAndSingleObjectAndPropagatesLevelName() throws {
         let arrayJSON = """
         [

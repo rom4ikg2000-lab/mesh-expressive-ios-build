@@ -87,19 +87,25 @@ struct JournalMark: Identifiable, Equatable {
         return head.trimmingCharacters(in: .whitespaces)
     }
 
+    func pointDeadline(calendar: Calendar = MarkSimulationCalendar.gregorian) -> String? {
+        guard hasPointMarker else { return nil }
+        let explicit = JournalMark.dateOnly(pointDate)
+        if !explicit.isEmpty {
+            guard MarkSimulationCalendar.date(fromDay: explicit, calendar: calendar) != nil else { return nil }
+            return explicit
+        }
+        let lesson = JournalMark.dateOnly(date)
+        guard let parsed = MarkSimulationCalendar.date(fromDay: lesson, calendar: calendar),
+              let expiry = calendar.date(byAdding: .day, value: 14, to: parsed) else { return nil }
+        return MarkSimulationCalendar.day(from: expiry, calendar: calendar)
+    }
+
     /// Точка сгорела: дата закрытия в прошлом. Если её нет — 14 дней от даты урока.
     /// `today` — уже нормализованный «yyyy-MM-dd».
     func isPointExpired(today: String, calendar: Calendar = MarkSimulationCalendar.gregorian) -> Bool {
         guard hasPointMarker else { return false }
-        let point = JournalMark.dateOnly(pointDate)
-        if !point.isEmpty { return point < today }
-        let lesson = JournalMark.dateOnly(date)
-        if !lesson.isEmpty,
-           let parsed = MarkSimulationCalendar.date(fromDay: lesson, calendar: calendar),
-           let expiry = calendar.date(byAdding: .day, value: 14, to: parsed) {
-            return MarkSimulationCalendar.day(from: expiry, calendar: calendar) < today
-        }
-        return false
+        guard let deadline = pointDeadline(calendar: calendar) else { return false }
+        return deadline < today
     }
 
     /// Значение для среднего: активная точка не учитывается, сгоревшая — учитывается.
@@ -142,10 +148,12 @@ enum MarkSimulationCalendar {
     }
 
     static func date(fromDay text: String, calendar: Calendar = gregorian) -> Date? {
+        guard text.count == 10 else { return nil }
         let parts = text.split(separator: "-")
         guard parts.count == 3,
               let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
-        return calendar.date(from: DateComponents(year: year, month: month, day: day))
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)), self.day(from: date, calendar: calendar) == text else { return nil }
+        return date
     }
 
     static var today: String { day(from: Date()) }

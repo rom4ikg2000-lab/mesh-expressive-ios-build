@@ -26,8 +26,8 @@ enum MarksGrouping {
                 return seen.insert(key).inserted
             }
             .sorted { lhs, rhs in
-                let left = JournalMark(lhs).pointDate ?? "9999-99-99"
-                let right = JournalMark(rhs).pointDate ?? "9999-99-99"
+                let left = lhs.point_date.map { JournalMark.dateOnly($0) } ?? "9999-99-99"
+                let right = rhs.point_date.map { JournalMark.dateOnly($0) } ?? "9999-99-99"
                 if left != right { return left < right }
                 return (lhs.date ?? "") > (rhs.date ?? "")
             }
@@ -79,21 +79,21 @@ enum MarksGrouping {
 
 struct MarksScreen: View {
     @EnvironmentObject var diary: Diary
+    @AppStorage(StudyPreferences.key) private var preferencesData = Data()
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedForm: String?
     @State private var onlyFixable = false
     @State private var comments: [Int64: String] = [:]
     @State private var showPeriods = true
+    @AppStorage("marks_view_mode") private var viewMode = "subjects"
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
     private var scopedMarks: [Mark] {
         var list: [Mark] = []
-        for scoped in diary.scopedSubjects {
-            let marks = scoped.marks.isEmpty ? (scoped.subject.marks ?? []) : scoped.marks
-            list.append(contentsOf: marks)
-        }
-        if list.isEmpty { list = diary.marks }
+        let subjects = diary.scopedSubjects
+        for scoped in subjects { list.append(contentsOf: scoped.marks) }
+        if subjects.isEmpty { list = diary.marks }
         var seen = Set<Int64>()
         return list.filter { seen.insert($0.id).inserted }
     }
@@ -112,12 +112,29 @@ struct MarksScreen: View {
     }
 
     var body: some View {
+        let _ = preferencesData
         ScrollView {
             LazyVStack(spacing: 12) {
                 periodRow
-                if !MarksGrouping.forms(filtered).isEmpty { formChips }
+                if diary.selectedPeriod?.id.hasPrefix("fallback_") == true {
+                    Label("Даты периода приблизительные: школа не передала подходящий вариант.", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Picker("Вид оценок", selection: $viewMode) {
+                    Text("Предметы").tag("subjects")
+                    Text("Даты").tag("dates")
+                }.pickerStyle(.segmented)
+                if viewMode == "dates" && !MarksGrouping.forms(scopedMarks).isEmpty { formChips }
                 if !fixable.isEmpty { fixableCard }
-                if groups.isEmpty {
+                if viewMode == "subjects" && !onlyFixable {
+                    if diary.scopedSubjects.isEmpty {
+                        emptyState
+                    } else {
+                        ForEach(diary.scopedSubjects.sorted { ($0.subject.subject_name ?? "").localizedCaseInsensitiveCompare($1.subject.subject_name ?? "") == .orderedAscending }) { subject in
+                            subjectCard(subject)
+                        }
+                    }
+                } else if groups.isEmpty {
                     emptyState
                 } else {
                     ForEach(groups) { group in
@@ -129,12 +146,55 @@ struct MarksScreen: View {
             .padding(.top, 12)
             .padding(.bottom, 28)
         }
-        .background(palette.surface.ignoresSafeArea())
+        .background { ExpressiveWallpaperBackground() }
         .navigationTitle("Оценки")
         .refreshable { await diary.refresh() }
         .task(id: "\(diary.student?.id ?? 0)/\(diary.currentSessionGeneration)") {
             await loadComments()
         }
+    }
+
+    private func subjectCard(_ scoped: ScopedSubjectSummary) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            NavigationLink {
+                SubjectDetail(subject: scoped.subject, period: diary.selectedPeriod)
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(scoped.subject.subject_name ?? "Предмет").font(.headline).foregroundStyle(.primary)
+                        Text("Оценок: \(scoped.count)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text(scoped.averageText).font(.headline.monospacedDigit()).foregroundStyle(palette.primary)
+                        Text("средний балл").font(.caption2).foregroundStyle(.secondary)
+                        if let final = scoped.finalMark { Text("Итог: \(final)").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                    }
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+
+            if !scoped.marks.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(Array(scoped.marks.prefix(12))) { mark in
+                            NavigationLink { MarkDetailView(markID: mark.id, fallback: mark) } label: {
+                                ExpressiveMarkPlaque(value: mark.value, weight: mark.weight)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            NavigationLink {
+                GradeSimulationView(marks: scoped.marks, subject: scoped.subject)
+            } label: {
+                Label("Калькулятор оценок", systemImage: "function").font(.caption.weight(.semibold))
+            }.buttonStyle(.plain).foregroundStyle(palette.primary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surfaceContainerLow, in: ExpressiveShapes.card)
     }
 
     @ViewBuilder private var periodRow: some View {
@@ -148,7 +208,7 @@ struct MarksScreen: View {
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
-                                .foregroundStyle(chosen ? Color.white : Color.secondary)
+                                .foregroundStyle(chosen ? palette.onPrimary : Color.secondary)
                                 .background(chosen ? palette.primary : palette.secondaryContainer, in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -164,7 +224,7 @@ struct MarksScreen: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 chip("Все формы", active: selectedForm == nil) { selectedForm = nil }
-                ForEach(MarksGrouping.forms(filtered), id: \.self) { form in
+                ForEach(MarksGrouping.forms(scopedMarks), id: \.self) { form in
                     chip(form, active: selectedForm == form) {
                         selectedForm = selectedForm == form ? nil : form
                     }
@@ -180,7 +240,7 @@ struct MarksScreen: View {
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)
                 .background(active ? palette.primary : palette.surfaceContainerHigh, in: Capsule())
-                .foregroundStyle(active ? .white : .secondary)
+                .foregroundStyle(active ? palette.onPrimary : .secondary)
         }
         .buttonStyle(.plain)
     }
@@ -270,7 +330,7 @@ struct MarksScreen: View {
                             }
                         }
                         Spacer(minLength: 6)
-                        if let comment = comments[mark.id], !comment.isEmpty {
+                        if let comment = mark.comment ?? comments[mark.id], !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             MarkCommentIndicator()
                         }
                     }
@@ -298,7 +358,7 @@ struct MarksScreen: View {
     }
 
     private func pointBadgeText(_ mark: Mark) -> String {
-        if let date = mark.date, !date.isEmpty { return "Точка до \(readableDate(date))" }
+        if let date = JournalMark(mark).pointDeadline() { return "Точка до \(readableDate(date))" }
         return "Точка"
     }
 
@@ -306,7 +366,7 @@ struct MarksScreen: View {
     /// по первым 30 оценкам периода и кешируем на время сеанса экрана.
     private func loadComments() async {
         guard let student = diary.student else { return }
-        let candidates = filtered.filter { comments[$0.id] == nil }.prefix(30)
+        let candidates = filtered.filter { ($0.comment?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) && comments[$0.id] == nil }.prefix(30)
         for mark in candidates {
             if Task.isCancelled { return }
             guard let (data, _) = try? await diary.requestData(

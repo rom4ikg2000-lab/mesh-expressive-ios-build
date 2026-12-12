@@ -28,8 +28,8 @@ final class SearchNavigationTests: XCTestCase {
     }
 
     func testScoreAcceptsEnglishLayoutTyping() {
-        // «jcydrb» в английской раскладке — это «оценки».
-        XCTAssertEqual(FuzzySearch.score("jcydrb", "Оценки", "Успеваемость"), 1)
+        // «jwtyrb» в английской раскладке — это «оценки».
+        XCTAssertEqual(FuzzySearch.score("jwtyrb", "Оценки", "Успеваемость"), 0)
     }
 
     func testDockSanitizeKeepsFiveUniqueTabsAndFallback() {

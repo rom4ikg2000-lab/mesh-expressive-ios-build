@@ -7,6 +7,7 @@ struct ProfileView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Binding var pendingUpdate: AppRelease?
     @Binding var updateMessage: String?
+    @State private var avatarURL: URL?
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
@@ -64,8 +65,9 @@ struct ProfileView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(palette.surface.ignoresSafeArea())
+        .background { ExpressiveWallpaperBackground() }
         .navigationTitle("Профиль")
+        .task(id: "\(diary.student?.id ?? 0)/\(diary.currentStudentGeneration)/\(diary.currentSessionGeneration)/\(diary.avatarRevision)") { await reloadAvatar() }
     }
 
     private var initials: String {
@@ -74,37 +76,33 @@ struct ProfileView: View {
     }
 
     private var profileHeader: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(
-                    colors: [palette.primary, palette.primary.opacity(0.55)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-                .frame(height: 74)
-
-                HStack(spacing: 14) {
-                    NavigationLink { AvatarSettingsView() } label: {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                NavigationLink { AvatarSettingsView() } label: {
                         Circle()
-                            .fill(.white.opacity(0.22))
+                            .fill(palette.primary)
                             .frame(width: 66, height: 66)
                             .overlay {
-                                Text(initials)
-                                    .font(.title3.bold())
-                                    .foregroundStyle(.white)
+                                AsyncImage(url: avatarURL) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill().frame(width: 66, height: 66).clipShape(Circle())
+                                    } else {
+                                        Text(initials).font(.title3.bold()).foregroundStyle(palette.onPrimary)
+                                    }
+                                }
                             }
                             .overlay { Circle().stroke(.white.opacity(0.5), lineWidth: 1) }
                             .overlay(alignment: .bottomTrailing) {
                                 Image(systemName: "camera.fill")
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(palette.onPrimary)
                                     .frame(width: 20, height: 20)
                                     .background(palette.primary, in: Circle())
                                     .overlay { Circle().stroke(.white, lineWidth: 1.5) }
                             }
-                            .offset(y: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Изменить аватар")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Изменить аватар")
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(diary.student?.title ?? "Ученик")
@@ -117,12 +115,8 @@ struct ProfileView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.bottom, 10)
-                    .offset(y: 22)
-                }
-                .padding(.horizontal, 18)
+                Spacer(minLength: 0)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
 
             HStack(spacing: 8) {
                 Label("Профиль", systemImage: "person.fill")
@@ -135,6 +129,19 @@ struct ProfileView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    private func reloadAvatar() async {
+        let owner = diary.student?.id
+        let session = diary.currentSessionGeneration
+        avatarURL = nil
+        guard owner != nil else { return }
+        let avatars = (try? await diary.loadAvatars()) ?? []
+        guard diary.student?.id == owner, diary.currentSessionGeneration == session, !Task.isCancelled else { return }
+        avatarURL = avatars.first(where: \.isDefault)?.resolvedURL
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -184,14 +191,7 @@ struct ProfileView: View {
             if diary.students.count > 1 {
                 Picker("Ученик", selection: Binding(
                     get: { diary.student?.id ?? 0 },
-                    set: { id in
-                        diary.student = diary.students.first { $0.id == id }
-                        diary.selectedPeriodID = nil
-                        diary.corePeriods = []
-                        diary.vacations = []
-                        diary.vacationsError = nil
-                        Task { await diary.refresh() }
-                    }
+                    set: { diary.selectStudent(id: $0) }
                 )) {
                     ForEach(diary.students) { Text($0.title).tag($0.id) }
                 }

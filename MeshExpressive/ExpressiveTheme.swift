@@ -52,25 +52,35 @@ struct ExpressivePalette {
     let scheme: ColorScheme
     let amoledDark: Bool
 
-    var primary: Color { accent.primaryColor }
-    var primaryContainer: Color { accent.primaryContainer(scheme: scheme) }
-    var onPrimaryContainer: Color { accent.onPrimaryContainer(scheme: scheme) }
+    private var dynamic: HctPalette? { DynamicPalette.enabled ? HctPaletteCache.palette(accent: accent, scheme: scheme, amoled: amoledDark) : nil }
+    var primary: Color { dynamic?.primary ?? accent.primaryColor }
+    var onPrimary: Color { dynamic?.onPrimary ?? .white }
+    var primaryContainer: Color { dynamic?.primaryContainer ?? accent.primaryContainer(scheme: scheme) }
+    var onPrimaryContainer: Color { dynamic?.onPrimaryContainer ?? accent.onPrimaryContainer(scheme: scheme) }
     var secondaryContainer: Color {
-        scheme == .dark ? Color(hex: 0x2B2930) : Color(hex: 0xE8DEF8).opacity(0.65)
+        if let dynamic { return dynamic.secondaryContainer }
+        return scheme == .dark ? Color(hex: 0x2B2930) : Color(hex: 0xE8DEF8).opacity(0.65)
+    }
+    var onSecondaryContainer: Color {
+        if let dynamic { return dynamic.onSecondaryContainer }
+        return scheme == .dark ? Color(hex: 0xE8DEF8) : Color(hex: 0x1D192B)
     }
     var surface: Color {
+        if let dynamic { return dynamic.surface }
         if scheme == .dark { return amoledDark ? .black : Color(hex: 0x141218) }
         return Color(hex: 0xFEF7FF)
     }
     var surfaceContainerLow: Color {
+        if let dynamic { return dynamic.surfaceContainerLow }
         if scheme == .dark { return amoledDark ? Color(hex: 0x0A0A0A) : Color(hex: 0x1D1B20) }
         return Color(hex: 0xF7F2FA)
     }
     var surfaceContainerHigh: Color {
+        if let dynamic { return dynamic.surfaceContainerHigh }
         if scheme == .dark { return amoledDark ? Color(hex: 0x1A1A1A) : Color(hex: 0x2B2930) }
         return Color(hex: 0xECE6F0)
     }
-    var onSurfaceVariant: Color { .secondary }
+    var onSurfaceVariant: Color { dynamic?.onSurfaceVariant ?? .secondary }
 
     init(accent: ExpressiveAccent, scheme: ColorScheme, amoledDark: Bool) {
         self.accent = accent
@@ -171,10 +181,11 @@ struct Cookie7Shape: Shape {
 
 struct ExpressiveBounceButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("expressive_spring_physics") private var springPhysics = true
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.6), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion && springPhysics ? 0.96 : 1.0)
+            .animation(reduceMotion || !springPhysics ? nil : .spring(response: 0.28, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 
@@ -237,7 +248,7 @@ struct ExpressiveListModifier: ViewModifier {
         content
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(palette.surface.ignoresSafeArea())
+            .background { ExpressiveWallpaperBackground() }
             .tint(palette.primary)
     }
 }

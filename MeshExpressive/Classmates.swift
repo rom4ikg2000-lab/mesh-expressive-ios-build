@@ -213,6 +213,7 @@ struct ClassmatesView: View {
     @State private var state: ClassmatesLoadState = .idle
     @State private var searchText = ""
     @State private var selectedPerson: PersonSearchItemDTO?
+    @State private var copiedClassList = false
 
     private var classUnitIdString: String? {
         diary.student?.effectiveClassUID
@@ -280,6 +281,16 @@ struct ClassmatesView: View {
                     }
                 }
             case .loaded(let people):
+                if !people.isEmpty {
+                    Section {
+                        Button {
+                            UIPasteboard.general.string = ClassListExport.text(people, className: diary.student?.class_name)
+                            copiedClassList = true
+                        } label: {
+                            Label(copiedClassList ? "Список скопирован" : "Скопировать список класса", systemImage: copiedClassList ? "checkmark" : "doc.on.doc")
+                        }
+                    }
+                }
                 let birthdayPeople = people.filter { $0.isBirthdayToday == true }
                 if !birthdayPeople.isEmpty {
                     Section {
@@ -369,6 +380,7 @@ struct ClassmatesView: View {
     }
 
     private func loadClassmates(classUid: String) async {
+        copiedClassList = false
         state = .loading
         do {
             let people = try await diary.fetchClassmates(classUid: classUid)
@@ -380,6 +392,15 @@ struct ClassmatesView: View {
         } catch {
             state = .failed(error.localizedDescription)
         }
+    }
+}
+
+enum ClassListExport {
+    static func text(_ people: [PersonSearchItemDTO], className: String?) -> String {
+        let sorted = people.sorted { $0.fullName.localizedCaseInsensitiveCompare($1.fullName) == .orderedAscending }
+        let name = (className ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let header = name.isEmpty ? "Список класса (\(sorted.count) уч.):" : "Список класса \(name) (\(sorted.count) уч.):"
+        return ([header] + sorted.enumerated().map { "\($0.offset + 1). \($0.element.fullName.isEmpty ? "Без имени" : $0.element.fullName)" }).joined(separator: "\n")
     }
 }
 

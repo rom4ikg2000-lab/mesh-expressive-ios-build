@@ -42,10 +42,8 @@ struct MarkDetailDTO: Decodable {
     }
 
     var isPointExpired: Bool {
-        let raw = pointDate ?? date ?? ""
-        let point = String(raw.prefix(10))
-        guard !point.isEmpty else { return false }
-        return point < SchoolWeek.key(Date())
+        JournalMark(id: id.map(String.init) ?? "", rawValue: value ?? "", isPoint: isPoint == true,
+                    pointDate: pointDate, date: date ?? "").isPointExpired(today: SchoolWeek.key(Date()))
     }
 }
 
@@ -166,10 +164,10 @@ struct MarkDetailView: View {
                             Text("Вес: \(String(format: "%.1f", weight))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        if detail?.isExam == true {
+                        if detail?.isExam == true || (detail == nil && fallback?.is_exam == true) {
                             Text("Экзамен").font(.caption.bold()).foregroundStyle(.orange)
                         }
-                        if detail?.isPointExpired == true {
+                        if detail?.isPointExpired == true || (detail == nil && fallback.map { JournalMark($0).isPointExpired(today: SchoolWeek.key(Date())) } == true) {
                             Text("Балл за точку выставления истёк")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -184,7 +182,7 @@ struct MarkDetailView: View {
                 Section { Text(error).foregroundStyle(.red) }
             }
 
-            if let comment = detail?.comment, !comment.isEmpty {
+            if let comment = detail?.comment ?? fallback?.comment, !comment.isEmpty {
                 Section("Комментарий учителя") {
                     Text(comment)
                 }

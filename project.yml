@@ -33,15 +33,16 @@ targets:
         TARGETED_DEVICE_FAMILY: '1'
         # Без этих двух ключей в Info.plist не было CFBundleShortVersionString
         # и CFBundleVersion: подписывающие утилиты и App Store их требуют.
-        MARKETING_VERSION: '2.10.0'
-        CURRENT_PROJECT_VERSION: '60'
+        MARKETING_VERSION: '2.10.2'
+        CURRENT_PROJECT_VERSION: '63'
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
     info:
       path: MeshExpressive/Info.plist
       properties:
         CFBundleDevelopmentRegion: ru
-        MeshBuildTag: ios-cdz-workbook-widgets-20261207
+        NSCameraUsageDescription: Камера нужна, чтобы сфотографировать и прикрепить работу к уроку.
+        MeshBuildTag: ios-2.10.2-local-20261212
         CFBundleLocalizations: [ru]
         CFBundleURLTypes:
           - CFBundleURLSchemes: [dnevnik-mes, diary-po, gosuslugi-school]
@@ -82,8 +83,8 @@ targets:
         TARGETED_DEVICE_FAMILY: '1'
         # Без явных версий расширение уходило в симулятор без CFBundleVersion,
         # и установка падала на "bundleVersion must be set in placeholder attributes".
-        MARKETING_VERSION: '2.10.0'
-        CURRENT_PROJECT_VERSION: '60'
+        MARKETING_VERSION: '2.10.2'
+        CURRENT_PROJECT_VERSION: '63'
     info:
       path: Widgets/Info.plist
       properties:

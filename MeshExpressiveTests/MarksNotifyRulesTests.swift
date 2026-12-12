@@ -94,9 +94,9 @@ final class MarksNotifyRulesTests: XCTestCase {
     func testExpiringPointsWithinTwoDays() throws {
         let json = """
         [{"subject_id":1,"subject_name":"Геометрия","average":"4.00","count":2,"marks":[
-          {"id":1,"value":".","subject_name":"Геометрия","date":"2026-12-08"},
-          {"id":2,"value":".","subject_name":"Геометрия","date":"2026-12-01"},
-          {"id":3,"value":".","subject_name":"Геометрия","date":"2026-12-30"}
+          {"id":1,"value":".","subject_name":"Геометрия","date":"2026-12-01","point_date":"2026-12-08"},
+          {"id":2,"value":".","subject_name":"Геометрия","date":"2026-11-20","point_date":"2026-12-01"},
+          {"id":3,"value":".","subject_name":"Геометрия","date":"2026-12-02","point_date":"2026-12-30"}
         ]}]
         """
         let subject = try subjects(json)

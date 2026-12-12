@@ -8,10 +8,14 @@ import SwiftUI
 struct AutoCompleteResult: Equatable {
     let completedCount: Int
     let starsEarned: Int
+    var failedCount = 0
 
     var message: String {
-        completedCount > 0
-            ? "Успешно отправлено \(completedCount) заданий! Зачислено +\(starsEarned) звёзд."
+        if failedCount > 0 {
+            return "Отправлено: \(completedCount), не удалось: \(failedCount). Начислено +\(starsEarned) звёзд."
+        }
+        return completedCount > 0
+            ? "Успешно отправлено \(completedCount) заданий! Зачислено +\(starsEarned) звезд."
             : "Нет готовых к сдаче заданий. Сначала выполните доступные задания."
     }
 }
@@ -71,36 +75,48 @@ extension Diary {
               work.id.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
             throw AuthError.invalidResponse
         }
+        let scope = gamificationScope
+        let selection = currentStudentGeneration
         try await claimStars(work)
-        var overrides = GamificationOverrides.load(scope: gamificationScope)
+        var overrides = GamificationOverrides.load(scope: scope)
         overrides.claimedWorkIDs.insert(work.id)
-        overrides.save(scope: gamificationScope)
+        overrides.save(scope: scope)
+        guard currentStudentGeneration == selection else { throw CancellationError() }
         await refreshServices(section: "game")
         return work.points ?? work.coinsCount ?? 0
     }
 
     /// Массовая сдача всех доступных к начислению заданий.
-    func autoCompleteAllQuests() async -> AutoCompleteResult {
-        guard let list = try? await works(group: .available) else {
-            return AutoCompleteResult(completedCount: 0, starsEarned: 0)
-        }
-        var overrides = GamificationOverrides.load(scope: gamificationScope)
+    func autoCompleteAllQuests() async throws -> AutoCompleteResult {
+        let owner = student?.id
+        let regionID = region.id
+        let session = currentSessionGeneration
+        let selection = currentStudentGeneration
+        let scope = gamificationScope
+        let list = try await works(group: .available)
+        var overrides = GamificationOverrides.load(scope: scope)
         var completed = 0
         var stars = 0
+        var failures = 0
         for work in list where work.isPointsAvailable == true && !overrides.claimedWorkIDs.contains(work.id) {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled, student?.id == owner, region.id == regionID, currentSessionGeneration == session, currentStudentGeneration == selection else { throw CancellationError() }
             do {
                 try await claimStars(work)
                 overrides.claimedWorkIDs.insert(work.id)
+                overrides.save(scope: scope)
+                guard !Task.isCancelled, student?.id == owner, region.id == regionID, currentSessionGeneration == session, currentStudentGeneration == selection else { throw CancellationError() }
                 completed += 1
                 stars += work.points ?? work.coinsCount ?? 0
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
+                failures += 1
                 continue
             }
         }
-        overrides.save(scope: gamificationScope)
+        overrides.save(scope: scope)
         if completed > 0 { await refreshServices(section: "game") }
-        return AutoCompleteResult(completedCount: completed, starsEarned: stars)
+        return AutoCompleteResult(completedCount: completed, starsEarned: stars, failedCount: failures)
     }
 
     /// Открытие награды из витрины: списывает звёзды локально, если хватает.
@@ -195,8 +211,8 @@ struct GamificationTuningView: View {
                 result = nil
                 error = nil
                 Task {
-                    let outcome = await diary.autoCompleteAllQuests()
-                    result = outcome
+                    do { result = try await diary.autoCompleteAllQuests() }
+                    catch { self.error = error.localizedDescription }
                     autoCompleting = false
                 }
             } label: {
@@ -208,7 +224,7 @@ struct GamificationTuningView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
                 .background(palette.primary, in: Capsule())
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.onPrimary)
             }
             .buttonStyle(.plain)
             .disabled(autoCompleting)

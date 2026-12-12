@@ -40,6 +40,21 @@ enum AttendanceState: String, Hashable {
     }
 }
 
+enum AttendanceFilter: String, CaseIterable, Identifiable {
+    case all = "Все", absences = "Пропуски", valid = "Уважительные", invalid = "Без уважительной", planned = "Запланированные", pending = "На согласовании"
+    var id: String { rawValue }
+    func includes(_ state: AttendanceState) -> Bool {
+        switch self {
+        case .all: return true
+        case .absences: return state != .present
+        case .valid: return state == .valid
+        case .invalid: return state == .invalid
+        case .planned: return state == .planned
+        case .pending: return state == .pending
+        }
+    }
+}
+
 struct AttendanceTotals {
     let total, valid, invalid, planned: Int
 }
@@ -50,8 +65,8 @@ enum AttendanceMerge {
         let summary = (day.summary ?? "").lowercased()
         let description = (day.description ?? "").lowercased()
         let text = summary + " " + description
-        if text.contains("уваж") { return .valid }
         if text.contains("неуваж") || text.contains("без уваж") { return .invalid }
+        if text.contains("уваж") { return .valid }
         if text.contains("соглас") { return .pending }
         if text.contains("заплан") || text.contains("будет") { return .planned }
         if text.isEmpty { return .unknown }
@@ -68,7 +83,7 @@ enum AttendanceMerge {
             let entry = AttendanceEntry(
                 date: String(day.date.prefix(10)),
                 state: state(of: day),
-                reason: (day.description ?? day.summary)?.trimmingCharacters(in: .whitespacesAndNewlines).attendanceNonEmpty,
+                reason: ((day.description ?? day.summary)?.trimmingCharacters(in: .whitespacesAndNewlines)).attendanceNonEmpty,
                 lesson: nil
             )
             if let existing = byKey[entry.date], existing.reason != nil, entry.reason == nil { continue }
@@ -123,11 +138,13 @@ struct AttendanceScreen: View {
     @State private var recommendations: [EmiasRecommendation] = []
     @State private var loading = false
     @State private var error: String?
-    @State private var showOnlyAbsences = false
+    @State private var filter = AttendanceFilter.all
+    @State private var loadVersion = 0
+    @State private var loadedSelection: Int?
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
     private var visible: [AttendanceEntry] {
-        showOnlyAbsences ? entries.filter { $0.state != .present } : entries
+        entries.filter { filter.includes($0.state) }
     }
 
     var body: some View {
@@ -151,11 +168,20 @@ struct AttendanceScreen: View {
                     }
                 }
 
-                HStack {
-                    Text("Хроника").font(.headline)
-                    Spacer()
-                    Toggle("Только пропуски", isOn: $showOnlyAbsences).labelsHidden()
-                    Text("Только пропуски").font(.caption).foregroundStyle(.secondary)
+                Text("Хроника").font(.headline)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(AttendanceFilter.allCases) { option in
+                            Button { filter = option } label: {
+                                Text(option.rawValue).font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .foregroundStyle(filter == option ? palette.onPrimary : palette.onSurfaceVariant)
+                                    .background(filter == option ? palette.primary : palette.surfaceContainerHigh, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(filter == option ? [.isSelected] : [])
+                        }
+                    }
                 }
 
                 if loading && entries.isEmpty {
@@ -166,7 +192,7 @@ struct AttendanceScreen: View {
                         Button("Повторить") { Task { await load() } }.buttonStyle(.bordered)
                     }
                 } else if visible.isEmpty {
-                    Text("За выбранный период пропусков нет.").font(.footnote).foregroundStyle(.secondary)
+                    Text(filter == .all ? "За выбранный период записей нет." : "Записей по выбранному фильтру нет.").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     VStack(spacing: 0) {
                         ForEach(visible) { entry in
@@ -195,7 +221,7 @@ struct AttendanceScreen: View {
         }
         .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Посещаемость")
-        .task { await load() }
+        .task(id: "\(diary.currentStudentGeneration)/\(diary.currentSessionGeneration)") { await load() }
         .refreshable { await load() }
     }
 
@@ -229,8 +255,14 @@ struct AttendanceScreen: View {
 
     private func load() async {
         guard let student = diary.student else { return }
+        let selection = diary.currentStudentGeneration
+        let session = diary.currentSessionGeneration
+        loadVersion += 1
+        let version = loadVersion
+        if loadedSelection != selection { entries = []; recommendations = []; loadedSelection = selection; filter = .all }
         loading = true; error = nil
-        defer { loading = false }
+        defer { if loadVersion == version { loading = false } }
+        func current() -> Bool { !Task.isCancelled && loadVersion == version && diary.currentStudentGeneration == selection && diary.currentSessionGeneration == session && diary.student?.id == student.id }
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd"
@@ -241,6 +273,7 @@ struct AttendanceScreen: View {
                 "attendance",
                 query: ["student_id": String(student.id), "from": format.string(from: from), "to": format.string(from: to)]
             )
+            guard current() else { return }
             entries = AttendanceMerge.merge(response.attendance ?? [], [])
             if let guid = student.contingent_guid, !guid.isEmpty, !diary.region.isGosuslugiProvider {
                 let query = [
@@ -255,12 +288,14 @@ struct AttendanceScreen: View {
                     queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) },
                     headers: ["client-type": "diary-mobile"]
                 ).0 {
+                    guard current() else { return }
                     recommendations = (try? JSONDecoder().decode(EmiasPayload.self, from: data))?.items ?? []
                 }
             }
         } catch is CancellationError {
             return
         } catch {
+            guard current() else { return }
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }

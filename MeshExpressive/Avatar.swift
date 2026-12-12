@@ -69,7 +69,9 @@ enum AvatarMultipart {
         guard longest > 0 else { return nil }
         let scale = min(1, maxSide / longest)
         let target = CGSize(width: floor(image.size.width * scale), height: floor(image.size.height * scale))
-        let renderer = UIGraphicsImageRenderer(size: target)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
         let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
         return resized.jpegData(compressionQuality: quality)
     }
@@ -105,7 +107,9 @@ extension Diary {
     /// а не ошибка: у большинства профилей аватар не загружен.
     func loadAvatars() async throws -> [MeshAvatar] {
         guard let guid = avatarGUID else { return [] }
+        let selection = currentStudentGeneration
         let (data, response) = try await requestData("/api/avatarmanagement/v1/\(guid)")
+        guard currentStudentGeneration == selection else { throw CancellationError() }
         guard (200...299).contains(response.statusCode) else { throw AvatarError.server(response.statusCode) }
         if data.isEmpty { return [] }
         return (try? JSONDecoder().decode([MeshAvatar].self, from: data)) ?? []
@@ -113,6 +117,7 @@ extension Diary {
 
     func uploadAvatar(imageData: Data, fileName: String) async throws -> MeshAvatar {
         guard let guid = avatarGUID else { throw AvatarError.missingGUID }
+        let selection = currentStudentGeneration
         guard imageData.count <= AvatarMultipart.maxBytes else { throw AvatarError.tooLarge }
         let boundary = "MeshAvatar-" + UUID().uuidString
         let payload = AvatarMultipart.uploadBody(
@@ -128,6 +133,8 @@ extension Diary {
             body: payload.body
         )
         guard (200...299).contains(response.statusCode) else { throw AvatarError.server(response.statusCode) }
+        guard currentStudentGeneration == selection else { throw CancellationError() }
+        avatarRevision += 1
         if let avatar = try? JSONDecoder().decode(MeshAvatar.self, from: data), avatar.id > 0 {
             return avatar
         }
@@ -137,21 +144,27 @@ extension Diary {
 
     func setDefaultAvatar(_ avatar: MeshAvatar) async throws {
         guard let guid = avatarGUID else { throw AvatarError.missingGUID }
+        let selection = currentStudentGeneration
         let (_, response) = try await requestData(
             "/api/avatarmanagement/v1/\(guid)/\(avatar.id)",
             method: "PATCH",
             queryItems: [URLQueryItem(name: "is_default", value: "true")]
         )
         guard (200...299).contains(response.statusCode) else { throw AvatarError.server(response.statusCode) }
+        guard currentStudentGeneration == selection else { throw CancellationError() }
+        avatarRevision += 1
     }
 
     func deleteAvatar(_ avatar: MeshAvatar) async throws {
         guard let guid = avatarGUID else { throw AvatarError.missingGUID }
+        let selection = currentStudentGeneration
         let (_, response) = try await requestData(
             "/api/avatarmanagement/v1/\(guid)/\(avatar.id)",
             method: "DELETE"
         )
         guard (200...299).contains(response.statusCode) else { throw AvatarError.server(response.statusCode) }
+        guard currentStudentGeneration == selection else { throw CancellationError() }
+        avatarRevision += 1
     }
 }
 
@@ -198,7 +211,7 @@ struct AvatarSettingsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .background(palette.primary, in: Capsule())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.onPrimary)
                 }
                 .disabled(busy)
 

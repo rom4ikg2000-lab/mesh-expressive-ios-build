@@ -5,7 +5,7 @@ import Foundation
 
 extension WidgetSnapshot {
     @MainActor
-    static func make(diary: Diary) -> WidgetSnapshot {
+    static func make(diary: Diary, now: Date = Date(), preferences: StudyPreferences = .load()) -> WidgetSnapshot {
         let student = diary.student
         let first = student?.first_name?.trimmingCharacters(in: .whitespaces) ?? ""
         let last = student?.last_name?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -24,13 +24,13 @@ extension WidgetSnapshot {
             balance = "—"
         }
 
-        let nowKey = SchoolWeek.key(Date())
+        let nowKey = SchoolWeek.key(now)
         let clock = DateFormatter()
         clock.locale = Locale(identifier: "en_US_POSIX")
         clock.dateFormat = "HH:mm"
-        let now = clock.string(from: Date())
+        let currentTime = clock.string(from: now)
 
-        let today = diary.lessons
+        let today = preferences.visibleLessons(diary.lessons)
             .filter { $0.dayKey == nowKey && $0.cancelled != true }
             .sorted { ($0.begin_time ?? "") < ($1.begin_time ?? "") }
 
@@ -45,9 +45,9 @@ extension WidgetSnapshot {
 
         let upcoming = today.filter { lesson in
             guard let end = lesson.end_time, !end.isEmpty else { return true }
-            return end >= now
+            return end > currentTime
         }
-        let next = upcoming.first.map(map) ?? today.first.map(map)
+        let next = upcoming.first.map(map)
         let following = Array(upcoming.dropFirst().prefix(2)).map(map)
 
         let active = diary.homeworks.filter {
@@ -59,6 +59,7 @@ extension WidgetSnapshot {
             if !name.isEmpty, !subjects.contains(name) { subjects.append(name) }
         }
 
+        let currentWeek = student.map { WeekRequest(student: $0.id, monday: SchoolWeek(containing: now).startKey) }
         return WidgetSnapshot(
             studentName: studentName,
             className: className,
@@ -68,7 +69,8 @@ extension WidgetSnapshot {
             followingLessons: following,
             homeworkCount: active.count,
             homeworkSubjects: Array(subjects.prefix(3)),
-            updatedAt: Date()
+            updatedAt: now,
+            homeworkLoaded: currentWeek != nil && diary.loadedHomework == currentWeek && diary.homeworkListError == nil
         )
     }
 }

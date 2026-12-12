@@ -20,6 +20,7 @@ struct WidgetSnapshot: Codable, Hashable {
     var homeworkCount: Int
     var homeworkSubjects: [String]
     var updatedAt: Date
+    var homeworkLoaded: Bool? = nil
 }
 
 enum WidgetStore {
@@ -37,5 +38,10 @@ enum WidgetStore {
         guard let defaults = UserDefaults(suiteName: suiteName),
               let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
+    }
+
+    static func clear() {
+        UserDefaults(suiteName: suiteName)?.removeObject(forKey: key)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }

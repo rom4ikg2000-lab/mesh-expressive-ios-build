@@ -173,6 +173,7 @@ enum SpotlightGeometry {
 struct OnboardingOverlay: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
+    @AppStorage("amoled_dark") private var amoledDark = false
     @State private var index = 0
     @State private var appeared = false
 
@@ -180,7 +181,7 @@ struct OnboardingOverlay: View {
     var onSkip: () -> Void
 
     private var palette: ExpressivePalette {
-        ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme)
+        ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme, amoledDark: amoledDark)
     }
 
     private var steps: [OnboardingStep] { OnboardingContent.steps }
@@ -243,7 +244,7 @@ struct OnboardingOverlay: View {
             HStack(spacing: 10) {
                 Image(systemName: step.icon)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.onPrimary)
                     .frame(width: 36, height: 36)
                     .background(palette.primary, in: Circle())
                 Text(step.title).font(.headline)
@@ -274,7 +275,7 @@ struct OnboardingOverlay: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(palette.primary, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.onPrimary)
                     .buttonStyle(.plain)
             }
         }

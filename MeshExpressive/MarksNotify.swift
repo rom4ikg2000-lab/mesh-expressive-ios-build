@@ -80,8 +80,7 @@ enum MarksNotifyRules {
     }
 
     static func isPoint(_ mark: Mark) -> Bool {
-        let raw = (mark.value ?? "").trimmingCharacters(in: .whitespaces)
-        return raw == "." || raw.hasSuffix(".")
+        JournalMark(mark).hasPointMarker
     }
 
     /// Ключ оценки: по id, а если id нет — по дате/форме/предмету.
@@ -165,7 +164,7 @@ enum MarksNotifyRules {
                 if existing == nil {
                     if point {
                         guard settings.points, allowed else { continue }
-                        let deadline = (mark.date?.isEmpty == false) ? " (до \(readableDate(mark.date!)))" : ""
+                        let deadline = JournalMark(mark).pointDeadline().map { " (до \(readableDate($0)))" } ?? ""
                         events.append(.init(
                             id: "point-\(name)-\(mark.id)",
                             channel: .alerts,
@@ -214,19 +213,21 @@ enum MarksNotifyRules {
         today: String = dayString(Date()),
         days: Int = 2
     ) -> [(subject: String, mark: Mark)] {
-        let limit = DateKeys.day(Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date())
+        let calendar = MarkSimulationCalendar.gregorian
+        guard let todayDate = MarkSimulationCalendar.date(fromDay: today, calendar: calendar),
+              let limitDate = calendar.date(byAdding: .day, value: days, to: todayDate) else { return [] }
+        let limit = MarkSimulationCalendar.day(from: limitDate, calendar: calendar)
         var seen = Set<String>()
         var result: [(String, Mark)] = []
         for subject in subjects {
             for mark in subject.marks ?? [] {
                 guard isPoint(mark), !MarksGrouping.isExpired(mark, today: today) else { continue }
-                let date = String((mark.date ?? "").prefix(10))
-                guard !date.isEmpty, date >= today, date <= limit else { continue }
+                guard let date = JournalMark(mark).pointDeadline(calendar: calendar), date >= today, date <= limit else { continue }
                 guard seen.insert("\(subject.subject_name ?? "")-\(mark.id)").inserted else { continue }
                 result.append((subject.subject_name ?? "Предмет", mark))
             }
         }
-        return result.sorted { ($0.1.date ?? "") < ($1.1.date ?? "") }
+        return result.sorted { (JournalMark($0.1).pointDeadline(calendar: calendar) ?? "") < (JournalMark($1.1).pointDeadline(calendar: calendar) ?? "") }
     }
 
     static func expiringEvent(_ points: [(subject: String, mark: Mark)]) -> MarksNotifyEvent? {

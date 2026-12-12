@@ -5,45 +5,49 @@ import UIKit
 /// овальная, приподнята над низом экрана, активная вкладка подсвечена капсулой.
 struct ExpressiveTabBar: View {
     @Binding var selected: Int
+    @Binding var profileTab: MeshTab
+    let tabs: [MeshTab]
+    let style: DockStyle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("expressive_spring_physics") private var springPhysics = true
+    @AppStorage("expressive_haptics") private var haptics = true
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
-
-    /// Вкладки панели: те же пять разделов, что и в основном TabView.
-    private var items: [(title: String, icon: String)] {
-        let tabs: [MeshTab] = [.dashboard, .schedule, .homework, .marks, .profile]
-        return tabs.map { ($0.title, $0.icon) }
-    }
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { index in
-                let item = items[index]
+            ForEach(tabs) { item in
+                let active = selected == item.mainIndex && (item.mainIndex != 4 || profileTab == item)
                 Button {
-                    guard selected != index else { return }
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.76)) {
-                        selected = index
+                    guard !active else { return }
+                    withAnimation(reduceMotion || !springPhysics ? nil : .spring(response: 0.35, dampingFraction: 0.76)) {
+                        if item.mainIndex == 4 { profileTab = item }
+                        selected = item.mainIndex
                     }
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    if haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: item.icon)
                             .font(.system(size: 20, weight: .semibold))
-                        Text(item.title)
-                            .font(.system(size: 10, weight: .medium))
-                            .lineLimit(1)
+                        if style != .minimal {
+                            Text(item.title)
+                                .font(.system(size: style == .compact ? 9 : 10, weight: .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
                     }
-                    .frame(width: 62, height: 46)
-                    .foregroundStyle(selected == index ? palette.primary : Color.secondary)
+                    .frame(maxWidth: 62)
+                    .frame(height: style == .compact ? 39 : 46)
+                    .foregroundStyle(active ? palette.primary : Color.secondary)
                     .background(
                         Capsule()
-                            .fill(selected == index ? palette.primary.opacity(0.16) : Color.clear)
+                            .fill(active ? palette.primary.opacity(0.16) : Color.clear)
                     )
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.title)
-                .accessibilityAddTraits(selected == index ? [.isSelected] : [])
+                .accessibilityAddTraits(active ? [.isSelected] : [])
             }
         }
         .padding(.horizontal, 7)

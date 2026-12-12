@@ -5,6 +5,23 @@ import XCTest
 // Android-эталон: SettingsScreen.kt (APPEARANCE), WallpaperPrefs.
 
 final class AppearanceSettingsTests: XCTestCase {
+    func testConfiguredDockUsesStableDestinationsAndFiltersCollegeTabs() {
+        var navigation = NavigationSettings()
+        navigation.dock = [.marks, .meals, .gradebook]
+        XCTAssertEqual(navigation.resolvedDock(college: false), [.marks, .meals])
+        XCTAssertEqual(navigation.resolvedDock(college: true), [.marks, .meals, .gradebook])
+        XCTAssertEqual(MeshTab.marks.mainIndex, 3)
+        XCTAssertEqual(MeshTab.meals.mainIndex, 4)
+        XCTAssertEqual(MeshTab.profile.mainIndex, 4)
+    }
+
+    func testMalformedSavedAppearanceFallsBackSafely() {
+        XCTAssertEqual(WallpaperSettings.decode(Data()), WallpaperSettings())
+        XCTAssertEqual(NavigationSettings.decode(Data()).dock, MeshTab.defaultDock)
+        XCTAssertNil(WallpaperPhoto.url(id: "../../image"))
+        XCTAssertNotNil(WallpaperPhoto.url(id: UUID().uuidString))
+        XCTAssertThrowsError(try WallpaperPhoto.save(Data("not an image".utf8)))
+    }
     func testWallpaperRoundTripAndInactiveDefault() throws {
         var settings = WallpaperSettings()
         XCTAssertFalse(settings.isActive)

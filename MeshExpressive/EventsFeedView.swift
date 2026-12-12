@@ -76,7 +76,7 @@ struct EventsFeedView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 13)
                 .padding(.vertical, 7)
-                .foregroundStyle(active ? Color.white : Color.secondary)
+                .foregroundStyle(active ? palette.onPrimary : Color.secondary)
                 .background(active ? palette.primary : Color.secondary.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.plain)

@@ -2,6 +2,16 @@ import XCTest
 @testable import MeshExpressive
 
 final class UpdateVerificationTests: XCTestCase {
+    func testLocalNewerVersionDoesNotOfferAnOlderPublishedRelease() {
+        func release(_ tag: String) -> AppRelease {
+            AppRelease(id: 1, tag_name: tag, name: nil, body: nil, published_at: "2026-12-11T00:00:00Z", draft: false, assets: [])
+        }
+        XCTAssertFalse(UpdateChecker.isNewer(release("ios-2.10.1-release"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertTrue(UpdateChecker.isNewer(release("ios-2.10.3-release"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertTrue(UpdateChecker.isNewer(release("ios-2.10.2-final"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertTrue(UpdateChecker.isNewer(release("legacy-release"), installedTag: "ios-2.10.2-local", installedVersion: "2.10.2"))
+        XCTAssertNil(UpdateChecker.versionInTag("v2.10.3"))
+    }
     private let abcHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
     func testDigestValidation() {
@@ -49,5 +59,23 @@ final class UpdateVerificationTests: XCTestCase {
         """
         let asset = try JSONDecoder().decode(AppRelease.Asset.self, from: Data(json.utf8))
         XCTAssertEqual(IPAVerifier.expectedHash(asset.digest), abcHash)
+    }
+
+    func testTrollStoreURLUsesOnlyValidatedReleaseAsset() throws {
+        let ipa = "https://github.com/rom4ikg2000-lab/mesh-expressive-ios-build/releases/download/v1/Mesh%20Expressive.ipa"
+        let asset = AppRelease.Asset(name: "Mesh Expressive.ipa", browser_download_url: ipa, digest: nil)
+        func release(_ assets: [AppRelease.Asset]) -> AppRelease {
+            AppRelease(id: 1, tag_name: "v1", name: nil, body: nil,
+                       published_at: "2026-12-11T00:00:00Z", draft: false, assets: assets)
+        }
+        let install = try XCTUnwrap(TrollStoreInstall.url(for: release([asset])))
+        let components = try XCTUnwrap(URLComponents(url: install, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.scheme, "apple-magnifier")
+        XCTAssertEqual(components.host, "install")
+        XCTAssertEqual(components.queryItems?.first(where: { $0.name == "url" })?.value, ipa)
+        XCTAssertNil(TrollStoreInstall.url(for: release([])))
+        XCTAssertNil(TrollStoreInstall.url(for: release([asset, asset])))
+        let foreign = AppRelease.Asset(name: "app.ipa", browser_download_url: "https://example.com/app.ipa", digest: nil)
+        XCTAssertNil(TrollStoreInstall.url(for: release([foreign])))
     }
 }

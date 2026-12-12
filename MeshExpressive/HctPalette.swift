@@ -84,6 +84,21 @@ struct HctPalette {
     }
 }
 
+enum HctPaletteCache {
+    private static let lock = NSLock()
+    private static var values: [String: HctPalette] = [:]
+
+    static func palette(accent: ExpressiveAccent, scheme: ColorScheme, amoled: Bool) -> HctPalette {
+        let key = "\(accent.rawValue)-\(scheme == .dark)-\(amoled)"
+        lock.lock()
+        defer { lock.unlock() }
+        if let value = values[key] { return value }
+        let value = HctPalette(accent: accent, scheme: scheme, amoled: amoled)
+        values[key] = value
+        return value
+    }
+}
+
 /// Предпросмотр палитры для настроек: несколько ролей и контраст.
 struct HctPalettePreview: View {
     let palette: HctPalette

@@ -2,6 +2,15 @@ import XCTest
 @testable import MeshExpressive
 
 final class HctColorEngineTests: XCTestCase {
+    func testCachedDarkAndLightPalettesKeepReadablePrimaryText() {
+        for accent in ExpressiveAccent.allCases {
+            let light = HctPaletteCache.palette(accent: accent, scheme: .light, amoled: false)
+            let dark = HctPaletteCache.palette(accent: accent, scheme: .dark, amoled: true)
+            XCTAssertGreaterThan(light.scheme.primary.contrastRatio(against: light.scheme.onPrimary), 4.5)
+            XCTAssertGreaterThan(dark.scheme.primary.contrastRatio(against: dark.scheme.onPrimary), 4.5)
+            XCTAssertEqual(dark.scheme, HctPaletteCache.palette(accent: accent, scheme: .dark, amoled: true).scheme)
+        }
+    }
     func testWhiteAndBlackTones() {
         let white = HctColorEngine.hct(from: .white)
         let black = HctColorEngine.hct(from: .black)
