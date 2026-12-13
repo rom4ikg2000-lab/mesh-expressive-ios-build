@@ -1,6 +1,7 @@
 import SwiftUI
 import CryptoKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 struct StudentSchool: Decodable {
     let id: Int64?
@@ -1029,6 +1030,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 
 @main struct MeshExpressiveApp: App {
     init() {
+        UNUserNotificationCenter.current().delegate = DiaryNotificationDelegate.shared
         // Нативную полоску вкладок прячем: вместо неё плавающий овал ExpressiveTabBar.
         UITabBar.appearance().isHidden = true
     }
@@ -1097,12 +1099,18 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                NotificationCenterHelper.scheduleBackgroundRefresh(enabled: NotificationPreferences.load().enabled)
+            }
             if phase == .active {
                 diary.followPhoneDay()
                 if diary.token != nil && diary.student != nil {
                     Task { _ = await diary.pollNotificationsAndChanges() }
                 }
             }
+        }
+        .task(id: diary.student?.id) {
+            if diary.student != nil { await diary.pollNotificationsAndChanges() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
     }

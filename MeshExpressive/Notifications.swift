@@ -1,6 +1,16 @@
 import SwiftUI
 import UserNotifications
 import BackgroundTasks
+import OSLog
+
+final class DiaryNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = DiaryNotificationDelegate()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion([.banner, .list, .sound])
+    }
+}
 
 struct NotificationPreferences: Codable, Equatable {
     var enabled: Bool = false
@@ -190,32 +200,44 @@ enum NotificationCenterHelper {
         if enabled {
             let request = BGAppRefreshTaskRequest(identifier: refreshTaskID)
             request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-            try? BGTaskScheduler.shared.submit(request)
+            do {
+                try BGTaskScheduler.shared.submit(request)
+            } catch {
+                Logger(subsystem: "ru.mesh.expressive.ios", category: "notifications")
+                    .error("Background refresh scheduling failed: \((error as NSError).code)")
+            }
         } else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: refreshTaskID)
         }
     }
 
-    static func deliverLocalNotification(id: String, title: String, body: String) async {
+    @discardableResult
+    static func deliverLocalNotification(id: String, title: String, body: String) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-        try? await UNUserNotificationCenter.current().add(request)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch {
+            Logger(subsystem: "ru.mesh.expressive.ios", category: "notifications")
+                .error("Local notification failed: \((error as NSError).code)")
+            return false
+        }
     }
 }
 
 extension Diary {
-    func pollNotificationsAndChanges() async -> Int {
+    func pollNotificationsAndChanges(manual: Bool = false) async -> Int {
         let prefs = NotificationPreferences.load()
         guard prefs.enabled, let student, !notificationPollActive else { return 0 }
         // Возврат из фона не должен дёргать API каждый раз: минимум 15 минут.
         let lastPollKey = "mesh.lastNotificationPoll"
         let now = Date().timeIntervalSince1970
-        if now - UserDefaults.standard.double(forKey: lastPollKey) < 15 * 60 { return 0 }
-        UserDefaults.standard.set(now, forKey: lastPollKey)
         guard !NotificationCenterHelper.isQuietHour(prefs: prefs) else { return 0 }
+        if !manual && now - UserDefaults.standard.double(forKey: lastPollKey) < 15 * 60 { return 0 }
         notificationPollActive = true
         defer { notificationPollActive = false }
         let session = currentSessionGeneration
@@ -225,25 +247,32 @@ extension Diary {
         var delivered = 0
 
         if let feed: NotificationFeed = try? await get("notifications/search", query: ["student_id": String(student.id)]), current() {
+            defaults.set(now, forKey: lastPollKey)
             let previous = defaults.stringArray(forKey: scope + ".feed")
             let fresh = NotificationCenterHelper.filterUnseen(feed.items, seenIDs: Set(previous ?? []))
-            var seen = previous ?? []
-            for item in fresh.prefix(5) {
-                if previous == nil { break }
+            var seen = Set(previous ?? [])
+            if previous == nil { seen.formUnion(feed.items.map(\.effectiveID)) }
+            for item in fresh where previous != nil {
                 guard current() else { return delivered }
-                if item.event_type?.contains("mark") == true && !prefs.marks { continue }
-                if item.event_type?.contains("homework") == true && !prefs.homeworks { continue }
-                await NotificationCenterHelper.deliverLocalNotification(
+                if item.event_type?.contains("mark") == true && !prefs.marks ||
+                    item.event_type?.contains("homework") == true && !prefs.homeworks {
+                    seen.insert(item.effectiveID)
+                    continue
+                }
+                if delivered >= 5 { break }
+                if await NotificationCenterHelper.deliverLocalNotification(
                     id: "\(scope).\(item.effectiveID)",
                     title: prefs.includeDetails ? item.effectiveTitle : "МЭШ",
                     body: prefs.includeDetails ? item.effectiveBody : "Откройте дневник для просмотра."
-                )
-                delivered += 1
+                ) {
+                    seen.insert(item.effectiveID)
+                    delivered += 1
+                }
             }
-            let ids = feed.items.map(\.effectiveID)
-            let latest = Set(ids)
-            seen.removeAll { latest.contains($0) }
-            defaults.set(Array((seen + ids.reversed()).suffix(500)), forKey: scope + ".feed")
+            guard current() else { return delivered }
+            let currentIDs = feed.items.map(\.effectiveID).filter { seen.contains($0) }
+            let recent = Array(NSOrderedSet(array: currentIDs + (previous ?? [])).array.compactMap { $0 as? String }.prefix(500))
+            defaults.set(recent, forKey: scope + ".feed")
         }
 
         if prefs.birthdays, let uid = (student.class_uid?.isEmpty == false ? student.class_uid : student.class_unit_id.map(String.init)), !uid.isEmpty,
@@ -365,7 +394,7 @@ struct SettingsView: View {
                     Button("Проверить сейчас") {
                         checking = true
                         Task {
-                            let count = await diary.pollNotificationsAndChanges()
+                            let count = await diary.pollNotificationsAndChanges(manual: true)
                             statusMessage = count > 0 ? "Найдено новых уведомлений: \(count)." : "Новых событий пока нет."
                             checking = false
                         }
@@ -375,12 +404,12 @@ struct SettingsView: View {
                         Task {
                             let granted = await NotificationCenterHelper.requestPermission()
                             if granted {
-                                await NotificationCenterHelper.deliverLocalNotification(
+                                let sent = await NotificationCenterHelper.deliverLocalNotification(
                                     id: "test-\(UUID().uuidString)",
                                     title: "МЭШ Expressive",
                                     body: "Проверка локальных уведомлений прошла успешно."
                                 )
-                                statusMessage = "Тестовое уведомление отправлено."
+                                statusMessage = sent ? "Тестовое уведомление отправлено." : "iOS не приняла тестовое уведомление."
                             } else {
                                 statusMessage = "Нет разрешения на отправку уведомлений."
                             }
