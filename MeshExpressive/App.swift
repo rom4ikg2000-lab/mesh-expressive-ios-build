@@ -566,7 +566,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         HttpErrorLog.shared.record(status: 0, method: method, path: path, message: NetworkErrorMessage.describe(error))
     }
 
-    func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
+    func get<T: Decodable>(_ path: String, query: [String: String] = [:], quiet: Bool = false) async throws -> T {
         guard let token else { throw AuthError.missingToken }
         let session = sessionGeneration
         let activeRegion = region
@@ -613,7 +613,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard session == sessionGeneration else { throw CancellationError() }
         if http.statusCode == 401 { sessionExpired = true }
-        logHTTP(http.statusCode, method: "GET", path: absolutePath, body: data)
+        if !quiet { logHTTP(http.statusCode, method: "GET", path: absolutePath, body: data) }
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         let decoded = try JSONDecoder().decode(T.self, from: data)
         offline = false
@@ -937,21 +937,18 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     func loadLesson(_ lesson: Lesson) async throws -> LessonDetail {
         guard let student else { throw AuthError.invalidResponse }
         guard Int64(lesson.id) != nil else { throw AuthError.invalidResponse }
+        // Недельное расписание уже приходит с expand=homework,materials,marks:
+        // урок целиком есть в originEvent. Ходить в /events/{id} за тем же
+        // самым не надо — сервер на эти id часто отвечает 404.
+        if let event = lesson.originEvent { return LessonDetail(event: event) }
         if let source = lesson.eventSource {
-            do {
-                let event: CalendarEvent = try await get("/api/eventcalendar/v1/api/events/\(lesson.id)", query: source.isEmpty ? [:] : ["source": source])
-                return LessonDetail(event: event)
-            } catch {
-                if case let .serverDetail(status, _) = (error as? AuthError) ?? .invalidResponse, status == 404 {
-                    // Событие удалено/недоступно на сервере — рендерим из данных
-                    // недельного расписания (expand=homework,materials,marks),
-                    // а не пугаем пользователя красным экраном.
-                    if let event = lesson.originEvent { return LessonDetail(event: event) }
-                }
-                throw error
-            }
+            let event: CalendarEvent = try await get(
+                "/api/eventcalendar/v1/api/events/\(lesson.id)",
+                query: source.isEmpty ? [:] : ["source": source], quiet: true
+            )
+            return LessonDetail(event: event)
         }
-        return try await get("lesson_schedule_items/\(lesson.id)", query: ["student_id": String(student.id), "person_id": student.contingent_guid ?? String(student.id), "type": "PLAN"])
+        return try await get("lesson_schedule_items/\(lesson.id)", query: ["student_id": String(student.id), "person_id": student.contingent_guid ?? String(student.id), "type": "PLAN"], quiet: true)
     }
     func loadMarks(for subject: SubjectAverage, period: StudyPeriodOption? = nil) async throws -> [Mark] {
         guard let student else { throw AuthError.invalidResponse }
