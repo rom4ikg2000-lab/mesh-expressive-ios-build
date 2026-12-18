@@ -190,8 +190,8 @@ struct VacationsBannerRow: View {
                             .font(.caption.bold())
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.indigo.opacity(0.14), in: Capsule())
-                            .foregroundStyle(.indigo)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
                     }
                 }
                 Image(systemName: "chevron.right")
@@ -246,7 +246,7 @@ struct VacationsSheetView: View {
                                     } else if let days = vac.daysUntilStart(), days > 0 {
                                         Text("через \(days) дн.")
                                             .font(.caption.bold())
-                                            .foregroundStyle(.indigo)
+                                            .foregroundStyle(Color.accentColor)
                                     }
                                     Text("\(vac.daysTotal) дн.")
                                         .font(.caption2)

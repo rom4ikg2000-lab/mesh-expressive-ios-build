@@ -12,6 +12,7 @@ enum AuthError: LocalizedError {
     case serverDetail(Int, String)
     case missingToken
     case unsupported
+    case network(String)
 
     var errorDescription: String? {
         switch self {
@@ -24,6 +25,8 @@ enum AuthError: LocalizedError {
             return AuthError.describe(status: status, detail: "")
         case .serverDetail(let status, let detail):
             return AuthError.describe(status: status, detail: detail)
+        case .network(let message):
+            return message
         }
     }
 
@@ -43,13 +46,82 @@ enum AuthError: LocalizedError {
         if body.contains("invalid_grant") {
             return "Код авторизации устарел или уже использован. Попробуйте войти снова."
         }
-        if status == 401 { return "Сессия истекла. Войдите снова." }
-        if status == 403 { return "Доступ запрещён (HTTP 403). Возможно, у профиля нет прав на этот раздел." }
-        if status == 429 { return "Слишком много запросов (HTTP 429). Подождите минуту и повторите." }
-        if (500...599).contains(status) { return "Сервер МЭШ временно недоступен (HTTP \(status)). Попробуйте позже." }
+        let serverMessage = extractMessage(detail)
+        let suffix = serverMessage.map { " Подробности: \($0)" } ?? ""
+        switch status {
+        case 400:
+            return "Некорректный запрос (HTTP 400)." + suffix
+        case 401:
+            return "Сессия истекла. Войдите снова." + suffix
+        case 403:
+            return "Доступ запрещён (HTTP 403). Возможно, у профиля нет прав на этот раздел." + suffix
+        case 404:
+            return "Раздел не найден (HTTP 404). Возможно, он недоступен для вашего региона или типа аккаунта." + suffix
+        case 409:
+            return "Конфликт состояния (HTTP 409). Обновите данные и попробуйте снова." + suffix
+        case 422:
+            return "Сервер отклонил данные запроса (HTTP 422)." + suffix
+        case 429:
+            return "Слишком много запросов (HTTP 429). Подождите минуту и повторите."
+        case 500...599:
+            return "Сервер МЭШ временно недоступен (HTTP \(status)). Попробуйте позже."
+        default:
+            return "Сервер вернул ошибку HTTP \(status)." + suffix
+        }
+    }
+
+    /// Достаёт человекочитаемое сообщение из JSON/HTML-тела ответа.
+    static func extractMessage(_ detail: String) -> String? {
         let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = trimmed.isEmpty ? "" : " — \(trimmed.prefix(160))"
-        return "Сервер вернул ошибку HTTP \(status)\(suffix)"
+        guard !trimmed.isEmpty else { return nil }
+        if let data = trimmed.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) {
+            if let dict = object as? [String: Any] {
+                for key in ["message", "error_description", "detail", "error", "title", "reason"] {
+                    if let text = dict[key] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return cleanMessage(text)
+                    }
+                    if let nested = dict[key] as? [String: Any], let text = nested["message"] as? String, !text.isEmpty {
+                        return cleanMessage(text)
+                    }
+                }
+            }
+            if let text = object as? String { return cleanMessage(text) }
+        }
+        // HTML-страницы ошибок: убираем теги и лишние пробелы.
+        var text = trimmed
+        if text.contains("<") && text.contains(">") {
+            text = text.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        }
+        return cleanMessage(text)
+    }
+
+    private static func cleanMessage(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return String(text.prefix(200))
+    }
+}
+
+/// Понятные сообщения о сетевых сбоях вместо системных «The request timed out».
+enum NetworkErrorMessage {
+    static func describe(_ error: Error) -> String {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .notConnectedToInternet: return "Нет подключения к интернету. Проверьте сеть и повторите."
+            case .timedOut: return "Сервер не ответил вовремя. Попробуйте ещё раз."
+            case .networkConnectionLost: return "Соединение прервалось. Попробуйте ещё раз."
+            case .cannotFindHost, .dnsLookupFailed: return "Не удалось найти сервер. Проверьте интернет или VPN."
+            case .cannotConnectToHost: return "Не удалось подключиться к серверу. Попробуйте позже."
+            case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+                return "Не удалось установить защищённое соединение. Проверьте дату на устройстве и VPN."
+            case .cancelled: return "Запрос отменён."
+            default: return "Ошибка сети: \(urlError.localizedDescription)"
+            }
+        }
+        if error is DecodingError { return "Сервер вернул неожиданный формат данных." }
+        return error.localizedDescription
     }
 }
 
@@ -179,7 +251,7 @@ enum SecureStore {
         let registered = try await client(softwareID: softwareID, statement: statement, initToken: initToken)
         let verifier = try random(), state = try random()
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        var components = URLComponents(string: "https://login.mos.ru/sps/oauth/ae")!
+        guard var components = URLComponents(string: "https://login.mos.ru/sps/oauth/ae") else { throw AuthError.invalidResponse }
         components.queryItems = ["scope": scopes, "access_type": "offline", "response_type": "code", "state": state, "client_id": registered.0, "redirect_uri": redirect, "prompt": "login", "code_challenge": challenge, "code_challenge_method": "S256"].map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components.url else { throw AuthError.invalidResponse }
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
@@ -236,7 +308,7 @@ enum SecureStore {
         let state = try random()
         let scheme = region.deeplinkScheme
         let base = region.authBaseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var components = URLComponents(string: "\(base)/v3/auth/esia/login")!
+        guard var components = URLComponents(string: "\(base)/v3/auth/esia/login") else { throw AuthError.invalidResponse }
         components.queryItems = [
             URLQueryItem(name: "redirect_url", value: "\(scheme)://authRegionRedirect"),
             URLQueryItem(name: "state", value: state)
@@ -264,7 +336,7 @@ enum SecureStore {
         if let code = params.first(where: { $0.name == "code" })?.value, !code.isEmpty {
             // Как в Android: код меняется на токен через /v3/auth/token на хосте региона.
             let apiBase = region.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            var tokenComponents = URLComponents(string: "\(apiBase)/v3/auth/token")!
+            guard var tokenComponents = URLComponents(string: "\(apiBase)/v3/auth/token") else { throw AuthError.invalidResponse }
             tokenComponents.queryItems = [
                 URLQueryItem(name: "code", value: code),
                 URLQueryItem(name: "state", value: returnedState)

@@ -144,6 +144,7 @@ private struct PlannerProblem: View {
 struct WeeklyScheduleView: View {
     @EnvironmentObject var diary: Diary
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var privacy = PrivacyModeStore.shared
     @State private var mode = PlannerMode.day
     @State private var showVacations = false
     @AppStorage(StudyPreferences.key) private var preferencesData = Data()
@@ -186,7 +187,7 @@ struct WeeklyScheduleView: View {
                                 .listRowBackground(Color.clear)
                             }
                             ForEach(Array(lessons.enumerated()), id: \.offset) { index, lesson in
-                                NavigationLink { LessonView(lesson: lesson) } label: { ScheduleCard(lesson: lesson, number: index + 1, compact: preferences.compactSchedule) }
+                                NavigationLink { LessonView(lesson: lesson) } label: { ScheduleCard(lesson: lesson, number: index + 1, compact: preferences.compactSchedule).privacyMask(privacy.masksLessons) }
                                     .listRowBackground(palette.surfaceContainerLow)
                             }
                         } header: {
@@ -228,10 +229,12 @@ private struct ScheduleCard: View {
                 }
                 Text(lesson.subject_name ?? "Занятие").font(.headline)
                     .strikethrough(lesson.cancelled).fixedSize(horizontal: false, vertical: true)
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    if lesson.isOngoing(at: context.date) {
-                        Label("Идёт сейчас", systemImage: "clock.fill").font(.caption.weight(.semibold)).foregroundStyle(palette.primary)
-                    }
+                TimelineView<PeriodicTimelineSchedule, AnyView>(.periodic(from: .now, by: 30)) { context in
+                    AnyView(Group {
+                        if lesson.isOngoing(at: context.date) {
+                            Label("Идёт сейчас", systemImage: "clock.fill").font(.caption.weight(.semibold)).foregroundStyle(palette.primary)
+                        }
+                    })
                 }
                 if lesson.isControlWork {
                     Label(lesson.lessonFormName ?? "Контрольная работа", systemImage: "doc.text")
@@ -267,78 +270,135 @@ private struct ScheduleCard: View {
     }
 }
 
-private enum HomeworkFilter: String, CaseIterable {
-    case all = "Все задания", active = "Невыполненные", digital = "С ЦДЗ"
-}
-
 struct HomeworkListView: View {
     @EnvironmentObject var diary: Diary
     @Environment(\.colorScheme) private var colorScheme
-    @State private var mode = PlannerMode.week
-    @State private var filter = HomeworkFilter.all
+    @ObservedObject private var privacy = PrivacyModeStore.shared
     @AppStorage(StudyPreferences.key) private var preferencesData = Data()
+    @State private var selectedTab: HomeworkTab = .tomorrow
+    @State private var didLoadInitialTab = false
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
+    private var preferences: StudyPreferences { StudyPreferences.decode(preferencesData) }
+    private var todayKey: String { SchoolWeek.key(Date()) }
+    private var tomorrowKey: String { SchoolWeek.key(Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()) }
 
     var body: some View {
         List {
-            WeekHeader(day: $diary.selectedDay, mode: $mode)
-                .padding(.vertical, 8)
-                .listRowBackground(palette.surfaceContainerLow)
-                HStack {
-                    Picker("Фильтр", selection: $filter) {
-                        ForEach(HomeworkFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.labelsHidden()
-                    Spacer()
-                    Button("На завтра") {
-                        diary.selectedDay = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
-                        mode = .day
-                    }.buttonStyle(ExpressiveBounceButtonStyle())
-                }
-                .listRowBackground(palette.surfaceContainerLow)
-                if diary.weekRequest == nil || diary.loadedHomework != diary.weekRequest {
-                    if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
-                    else { ProgressView("Загрузка заданий") }
-                } else if let error = diary.homeworkListError {
-                    PlannerProblem(message: "Задания не загрузились. \(error)", retry: diary.refreshWeek)
-                } else {
-                    homeworkSections
-                }
+            tabsRow
+                .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            if diary.weekRequest == nil || diary.loadedHomework != diary.weekRequest {
+                if let error = diary.error, diary.student == nil { Text(error).foregroundStyle(.red) }
+                else { HStack(spacing: 10) { ProgressView(); Text("Загрузка заданий").foregroundStyle(.secondary) } }
+            } else if let error = diary.homeworkListError {
+                PlannerProblem(message: "Задания не загрузились. \(error)", retry: diary.refreshWeek)
+            } else {
+                homeworkSections
+            }
         }
         .expressiveListStyle()
         .background(palette.surface.ignoresSafeArea())
         .navigationTitle("Задания")
         .refreshable { await diary.refreshWeek() }
+        .onAppear {
+            if !didLoadInitialTab {
+                selectedTab = preferences.homeworkDefaultTab
+                didLoadInitialTab = true
+            }
+        }
+    }
+
+    private var tabsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(preferences.homeworkTabsOrder) { tab in
+                    let active = selectedTab == tab
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) { selectedTab = tab }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.icon).font(.caption2)
+                            Text(tab.rawValue).font(.caption.weight(.semibold))
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(active ? palette.primary : palette.surfaceContainerLow, in: Capsule())
+                        .foregroundStyle(active ? palette.onPrimary : palette.onSurfaceVariant)
+                        .overlay { Capsule().strokeBorder(palette.primary.opacity(active ? 0 : 0.25), lineWidth: 1) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+        }
+        .listRowInsets(EdgeInsets())
     }
 
     @ViewBuilder private var homeworkSections: some View {
-        let dates = mode == .day ? [diary.selectedDay] : SchoolWeek(containing: diary.selectedDay).days
-        let filtered = StudyPreferences.decode(preferencesData).visibleHomeworks(diary.homeworks).filter { item in
-            switch filter {
-            case .all: return true
-            case .active: return item.is_done != true
-            case .digital: return item.materials_amount?.hasDigital == true
+        let items = filtered(diary.homeworks)
+        let grouped = Dictionary(grouping: items, by: { $0.dueDay ?? "" })
+        let keys = grouped.keys.sorted { lhs, rhs in
+            if lhs.isEmpty { return false }
+            if rhs.isEmpty { return true }
+            return selectedTab == .past ? lhs > rhs : lhs < rhs
+        }
+        if items.isEmpty {
+            emptyState
+                .listRowBackground(Color.clear)
+        } else {
+            ForEach(keys, id: \.self) { key in
+                Section(sectionTitle(key)) {
+                    links(grouped[key] ?? [])
+                }.textCase(nil)
             }
         }
-        let grouped = Dictionary(grouping: filtered, by: { $0.dueDay ?? "" })
-        let populated = dates.filter { !(grouped[SchoolWeek.key($0)] ?? []).isEmpty }
-        if populated.isEmpty && (mode == .day || grouped[""] == nil) {
-            Text(filter == .all ? "На выбранные даты заданий нет." : "Заданий по этому фильтру нет.")
-                .foregroundStyle(.secondary)
+    }
+
+    private var emptyState: some View {
+        let title: String
+        let subtitle: String
+        switch selectedTab {
+        case .today: title = "На сегодня заданий нет"; subtitle = "Можно отдохнуть или заглянуть в «На завтра»."
+        case .tomorrow: title = "На завтра заданий нет"; subtitle = "Новые задания появятся, когда учителя их зададут."
+        case .all: title = "Домашние задания отсутствуют"; subtitle = "За ближайшие недели заданий не нашлось."
+        case .past: title = "Заданий за прошлые дни не найдено"; subtitle = "Здесь появятся задания с истёкшим сроком."
+        case .active: title = "Активных заданий нет"; subtitle = "Всё выполнено — так держать!"
+        case .digital: title = "Заданий с ЦДЗ не найдено"; subtitle = "Цифровые задания появятся здесь."
         }
-        ForEach(populated, id: \.self) { date in
-            Section(capitalizedFirst(dayCaption(date, pattern: "EEEE, d MMMM"))) {
-                links(grouped[SchoolWeek.key(date)] ?? [])
-            }.textCase(nil)
+        return ExpressiveEmptyState(icon: selectedTab.icon, title: title, subtitle: subtitle)
+    }
+
+    private func sectionTitle(_ key: String) -> String {
+        if key.isEmpty { return "Срок не указан" }
+        if key == todayKey { return "Сегодня" }
+        if key == tomorrowKey { return "Завтра" }
+        if let date = SchoolWeek.date(fromKey: key) {
+            return capitalizedFirst(dayCaption(date, pattern: "EEEE, d MMMM"))
         }
-        if mode == .week, let undated = grouped[""] {
-            Section("Срок не указан") { links(undated) }
+        return key
+    }
+
+    private func filtered(_ source: [Homework]) -> [Homework] {
+        let visible = preferences.visibleHomeworks(source)
+        switch selectedTab {
+        case .today: return visible.filter { $0.dueDay == todayKey }
+        case .tomorrow: return visible.filter { $0.dueDay == tomorrowKey }
+        case .all: return visible
+        case .past: return visible.filter { item in
+            guard let due = item.dueDay, !due.isEmpty else { return false }
+            return due < todayKey
+        }
+        case .active: return visible.filter { $0.is_done != true }
+        case .digital: return visible.filter { $0.materials_amount?.hasDigital == true }
         }
     }
 
     private func links(_ items: [Homework]) -> some View {
         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-            NavigationLink { HomeworkView(homework: item) } label: { HomeworkRow(homework: item) }
+            NavigationLink { HomeworkView(homework: item) } label: { HomeworkRow(homework: item).privacyMask(privacy.masksHomework) }
         }
     }
 }

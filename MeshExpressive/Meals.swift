@@ -548,10 +548,17 @@ struct MealsScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
+                if diary.region.usesObrkarta {
+                    ObrkartaSection()
+                }
                 if let error = store.error {
                     errorCard(error)
                 }
-                cardHero
+                if !diary.region.usesObrkarta {
+                    cardHero
+                } else if store.snapshot.balanceRub > 0 || !store.snapshot.cardId.isEmpty {
+                    cardHero
+                }
                 subscriptionCard
                 if !store.snapshot.preorders.isEmpty { preordersSection }
                 menuButton

@@ -237,7 +237,7 @@ enum GosuslugiIntervalHelper {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
 
-        var authComponents = URLComponents(string: Self.authorizeEndpoint)!
+        guard var authComponents = URLComponents(string: Self.authorizeEndpoint) else { throw AuthError.invalidResponse }
         authComponents.queryItems = [
             URLQueryItem(name: "client_id", value: Self.clientID),
             URLQueryItem(name: "client_secret", value: secret),

@@ -229,7 +229,7 @@ struct ExamPrepCatalogRows: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(exam.effectiveName).font(.headline)
                             if let level = exam.levelName, !level.isEmpty {
-                                Text(level).font(.caption).foregroundStyle(.indigo)
+                                Text(level).font(.caption).foregroundStyle(Color.accentColor)
                             }
                         }.padding(.vertical, 2)
                     }
@@ -394,12 +394,12 @@ private struct ExamMaterialButton: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: item.kind.icon)
-                    .foregroundStyle(.indigo)
+                    .foregroundStyle(Color.accentColor)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.kind.rawValue)
                         .font(.caption.bold())
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(Color.accentColor)
                     Text(item.material.effectiveTitle)
                         .foregroundStyle(.primary)
                 }

@@ -63,6 +63,29 @@ enum StartTab: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// Вкладки списка домашних заданий — как DEFAULT_HOMEWORK_TABS в Android.
+enum HomeworkTab: String, CaseIterable, Identifiable, Codable {
+    case today = "На сегодня"
+    case tomorrow = "На завтра"
+    case all = "Все"
+    case past = "Прошлые"
+    case active = "Активные"
+    case digital = "с ЦДЗ"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .today: return "sun.max"
+        case .tomorrow: return "moon.stars"
+        case .all: return "tray.full"
+        case .past: return "clock.arrow.circlepath"
+        case .active: return "checklist"
+        case .digital: return "laptopcomputer"
+        }
+    }
+}
+
 struct StudyPreferences: Codable, Equatable {
     var compactSchedule = false
     var hideEmptyScheduleDays = false
@@ -73,8 +96,38 @@ struct StudyPreferences: Codable, Equatable {
     var gpaTargetScore: Double = 4.60
     var hideCompletedQuests = false
     var startTab: StartTab = .dashboard
+    var homeworkTabsOrder: [HomeworkTab] = HomeworkTab.allCases
+    var homeworkDefaultTab: HomeworkTab = .tomorrow
 
     static let key = "mesh_study_preferences_v1"
+
+    init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case compactSchedule, hideEmptyScheduleDays, hideExtraActivities, hideCompletedHomework
+        case weightedGPA, periodMode, gpaTargetScore, hideCompletedQuests, startTab
+        case homeworkTabsOrder, homeworkDefaultTab
+    }
+
+    /// Старые сохранения без новых полей должны читаться, а не сбрасываться.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        compactSchedule = try c.decodeIfPresent(Bool.self, forKey: .compactSchedule) ?? false
+        hideEmptyScheduleDays = try c.decodeIfPresent(Bool.self, forKey: .hideEmptyScheduleDays) ?? false
+        hideExtraActivities = try c.decodeIfPresent(Bool.self, forKey: .hideExtraActivities) ?? false
+        hideCompletedHomework = try c.decodeIfPresent(Bool.self, forKey: .hideCompletedHomework) ?? false
+        weightedGPA = try c.decodeIfPresent(Bool.self, forKey: .weightedGPA) ?? true
+        periodMode = try c.decodeIfPresent(StudyPeriodMode.self, forKey: .periodMode) ?? .auto
+        gpaTargetScore = try c.decodeIfPresent(Double.self, forKey: .gpaTargetScore) ?? 4.60
+        hideCompletedQuests = try c.decodeIfPresent(Bool.self, forKey: .hideCompletedQuests) ?? false
+        startTab = try c.decodeIfPresent(StartTab.self, forKey: .startTab) ?? .dashboard
+        let storedTabs = try c.decodeIfPresent([HomeworkTab].self, forKey: .homeworkTabsOrder) ?? HomeworkTab.allCases
+        var ordered: [HomeworkTab] = []
+        for tab in storedTabs where !ordered.contains(tab) { ordered.append(tab) }
+        for tab in HomeworkTab.allCases where !ordered.contains(tab) { ordered.append(tab) }
+        homeworkTabsOrder = ordered
+        homeworkDefaultTab = try c.decodeIfPresent(HomeworkTab.self, forKey: .homeworkDefaultTab) ?? .tomorrow
+    }
 
     static func decode(_ data: Data) -> StudyPreferences {
         (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
@@ -212,6 +265,26 @@ struct StudySettingsView: View {
             }
 
             Section {
+                ForEach(prefs.homeworkTabsOrder) { tab in
+                    Label(tab.rawValue, systemImage: tab.icon).font(.subheadline)
+                }
+                .onMove { source, destination in
+                    prefs.homeworkTabsOrder.move(fromOffsets: source, toOffset: destination)
+                    save()
+                }
+                Picker("Вкладка по умолчанию", selection: Binding(
+                    get: { prefs.homeworkDefaultTab },
+                    set: { prefs.homeworkDefaultTab = $0; save() }
+                )) {
+                    ForEach(prefs.homeworkTabsOrder) { tab in Text(tab.rawValue).tag(tab) }
+                }
+            } header: {
+                Text("Вкладки домашних заданий")
+            } footer: {
+                Text("Порядок вкладок меняется перетаскиванием (кнопка «Изменить» сверху). Вкладка по умолчанию открывается при входе в раздел.")
+            }
+
+            Section {
                 Toggle(isOn: Binding(
                     get: { prefs.hideCompletedQuests },
                     set: { prefs.hideCompletedQuests = $0; save() }
@@ -247,6 +320,7 @@ struct StudySettingsView: View {
         }
         .navigationTitle("Учёба")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditButton() }
         .alert("Целевой средний балл", isPresented: $showTargetDialog) {
             TextField("4.65", text: $targetField)
                 .keyboardType(.decimalPad)

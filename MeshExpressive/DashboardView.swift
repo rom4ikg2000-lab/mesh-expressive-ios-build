@@ -3,6 +3,7 @@ import SwiftUI
 struct DashboardView: View {
     @EnvironmentObject var diary: Diary
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var privacy = PrivacyModeStore.shared
     @AppStorage("expressive_accent") private var accentRaw = ExpressiveAccent.indigo.rawValue
     @AppStorage("amoled_dark") private var amoledDark = false
     @AppStorage(StudyPreferences.key) private var preferencesData = Data()
@@ -20,12 +21,7 @@ struct DashboardView: View {
         )
     }
 
-    private var initials: String {
-        let f = diary.student?.first_name?.first.map(String.init) ?? ""
-        let l = diary.student?.last_name?.first.map(String.init) ?? ""
-        let joined = (f + l).uppercased()
-        return joined.isEmpty ? "М" : joined
-    }
+    private var initials: String { ProfileNameSettings.initials(for: diary.student) }
 
     private var overallAverageText: String {
         let nums = diary.scopedSubjects.compactMap {
@@ -148,11 +144,12 @@ struct DashboardView: View {
                 .foregroundStyle(palette.onPrimary)
                 .frame(width: 62, height: 62)
                 .background(palette.primary, in: Cookie7Shape())
+                .privacyMask(privacy.masksName)
             VStack(alignment: .leading, spacing: 6) {
-                let first = diary.student?.first_name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                Text(first.isEmpty ? "Дневник МЭШ" : "Привет, \(first)!")
+                Text(ProfileNameSettings.greeting(for: diary.student))
                     .font(.title2.bold())
                     .foregroundStyle(.primary)
+                    .privacyMask(privacy.masksName)
                 let badgeText = [diary.student?.class_name, diary.student?.school?.short_name ?? diary.student?.school?.name]
                     .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
@@ -165,6 +162,7 @@ struct DashboardView: View {
                         .padding(.vertical, 4)
                         .background(palette.primary.opacity(0.14), in: Capsule())
                         .lineLimit(1)
+                        .privacyMask(privacy.masksSchool)
                 }
             }
             Spacer()
@@ -185,6 +183,7 @@ struct DashboardView: View {
                     Text(overallAverageText)
                         .font(.title.bold().monospacedDigit())
                         .foregroundStyle(overallAverageText == "—" ? .primary : Color(hex: 0x2E7D32))
+                        .privacyMask(privacy.masksMarks)
                     Text(diary.selectedPeriod?.shortTitle ?? "Текущий период")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -311,6 +310,7 @@ struct DashboardView: View {
                         .buttonStyle(ExpressiveBounceButtonStyle())
                     }
                 }
+                .privacyMask(privacy.masksLessons)
             }
         }
     }
@@ -365,7 +365,7 @@ struct DashboardView: View {
                                         Text(desc).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                                     }
                                     if let due = hw.dueDay {
-                                        Text(readableDate(due)).font(.caption).foregroundStyle(palette.onPrimaryContainer)
+                                        Text(readableDate(due)).font(.caption).foregroundStyle(palette.onSurfaceVariant)
                                     }
                                 }
                                 Spacer()
@@ -377,6 +377,7 @@ struct DashboardView: View {
                         .buttonStyle(ExpressiveBounceButtonStyle())
                     }
                 }
+                .privacyMask(privacy.masksHomework)
             }
         }
     }

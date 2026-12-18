@@ -135,7 +135,7 @@ extension Diary {
         }
         guard let token else { throw AuthError.missingToken }
         let session = currentSessionGeneration
-        var components = URLComponents(string: "https://school.mos.ru/api/portfolio/app/attachment")!
+        guard var components = URLComponents(string: "https://school.mos.ru/api/portfolio/app/attachment") else { throw AuthError.invalidResponse }
         components.queryItems = [
             URLQueryItem(name: "id", value: String(file.effectiveID)),
             URLQueryItem(name: "personId", value: studentGUID)
@@ -211,6 +211,38 @@ struct PortfolioDetailView: View {
         PortfolioAttachmentHelper.mergeFiles(detailFiles: detail?.fileReferences, itemFiles: item.fileReferences)
     }
 
+    private var infoRows: [(String, String?)] {
+        [
+            ("Мероприятие", detail?.entityName),
+            ("Дата", (detail?.date ?? item.date).map(readableDate)),
+            ("Дата начала", (detail?.startDate ?? item.startDate).map(readableDate)),
+            ("Дата окончания", (detail?.endDate ?? item.endDate).map(readableDate)),
+            ("Номер награды", detail?.rewardNumber ?? item.rewardNumber),
+            ("Уровень", detail?.level ?? item.levelReward?.value ?? item.levelEvent?.value),
+            ("Уровень олимпиады", detail?.levelOlympiad),
+            ("Категория", item.category?.value),
+            ("Подкатегория", detail?.subcategory),
+            ("Профиль", detail?.profile),
+            ("Предмет", detail?.disciplines),
+            ("Формат", detail?.format),
+            ("Этап", detail?.stageEvent),
+            ("Место проведения", detail?.location),
+            ("Организатор", detail?.organizators),
+            ("Номер участника", detail?.participantNumber),
+            ("Кто добавил", detail?.source?.value),
+            ("Результат", detail?.result),
+            ("Макс. балл", (detail?.maxScore).flatMap { $0 > 0 ? $0.formatted() : nil })
+        ]
+    }
+
+    private var infoSection: some View {
+        Section(kind.sectionLabel) {
+            ForEach(infoRows.indices, id: \.self) { index in
+                row(infoRows[index].0, infoRows[index].1)
+            }
+        }
+    }
+
     var body: some View {
         List {
             if loading && detail == nil {
@@ -223,29 +255,7 @@ struct PortfolioDetailView: View {
                 }
             }
 
-            Section(kind.sectionLabel) {
-                row("Мероприятие", detail?.entityName)
-                row("Дата", (detail?.date ?? item.date).map(readableDate))
-                row("Дата начала", (detail?.startDate ?? item.startDate).map(readableDate))
-                row("Дата окончания", (detail?.endDate ?? item.endDate).map(readableDate))
-                row("Номер награды", detail?.rewardNumber ?? item.rewardNumber)
-                row("Уровень", detail?.level ?? item.levelReward?.value ?? item.levelEvent?.value)
-                row("Уровень олимпиады", detail?.levelOlympiad)
-                row("Категория", item.category?.value)
-                row("Подкатегория", detail?.subcategory)
-                row("Профиль", detail?.profile)
-                row("Предмет", detail?.disciplines)
-                row("Формат", detail?.format)
-                row("Этап", detail?.stageEvent)
-                row("Место проведения", detail?.location)
-                row("Организатор", detail?.organizators)
-                row("Номер участника", detail?.participantNumber)
-                row("Кто добавил", detail?.source?.value)
-                row("Результат", detail?.result)
-                if let maxScore = detail?.maxScore, maxScore > 0 {
-                    LabeledContent("Макс. балл", value: maxScore.formatted())
-                }
-            }
+            infoSection
 
             if let desc = (detail?.description ?? item.description)?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
                 Section("Описание") {
@@ -284,13 +294,13 @@ struct PortfolioDetailView: View {
                                 startDownload(file)
                             } label: {
                                 HStack {
-                                    Image(systemName: "doc.fill").foregroundStyle(.indigo)
+                                    Image(systemName: "doc.fill").foregroundStyle(Color.accentColor)
                                     Text(file.effectiveName).foregroundStyle(.primary)
                                     Spacer()
                                     if downloadingFileID == file.effectiveID {
                                         ProgressView().controlSize(.small)
                                     } else {
-                                        Image(systemName: "arrow.down.circle").foregroundStyle(.indigo)
+                                        Image(systemName: "arrow.down.circle").foregroundStyle(Color.accentColor)
                                     }
                                 }
                             }

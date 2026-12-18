@@ -82,7 +82,11 @@ struct ExpressiveWallpaperBackground: View {
         let palette = ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme, amoledDark: amoledDark)
         ZStack {
             palette.surface
-            WallpaperBackground(settings: WallpaperSettings.decode(wallpaperData))
+            let wallpaper = WallpaperSettings.decode(wallpaperData)
+            if UserDefaults.standard.bool(forKey: "liquid_glass_enabled") && !wallpaper.isActive {
+                LiquidGlassBackdrop(palette: palette)
+            }
+            WallpaperBackground(settings: wallpaper)
             let snow = SnowSettings.decode(snowData)
             if snow.enabled && snow.mode != .header && !snow.overCards {
                 SnowfallOverlay(settings: snow).opacity(0.85)
@@ -183,6 +187,7 @@ struct AppearanceSettingsView: View {
     @State private var wallpaper = WallpaperSettings.load()
     @State private var wallpaperPhoto: PhotosPickerItem?
     @State private var wallpaperError: String?
+    @AppStorage("liquid_glass_enabled") private var liquidGlass = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: ExpressivePalette {
@@ -191,13 +196,18 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Тема") {
+            Section {
                 Picker("Режим", selection: $appearance) {
                     Text("Как в системе").tag(0)
                     Text("Светлое").tag(1)
                     Text("Тёмное").tag(2)
                 }
                 Toggle("AMOLED-чёрный в тёмной теме", isOn: $amoledDark)
+                Toggle("Liquid Glass — стеклянные карточки", isOn: $liquidGlass)
+            } header: {
+                Text("Тема")
+            } footer: {
+                Text("Liquid Glass делает карточки полупрозрачными и добавляет цветные блики на фон. Лучше всего смотрится с включёнными обоями.")
             }
 
             Section("Акцент") {

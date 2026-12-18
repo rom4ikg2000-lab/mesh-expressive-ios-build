@@ -254,8 +254,8 @@ struct SnowfallOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { timeline in
-                Canvas { context, size in
+            TimelineView<AnimationTimelineSchedule, AnyView>(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { timeline in
+                AnyView(Canvas { context, size in
                     var current = field ?? Snowfield(mode: settings.mode, width: size.width, height: size.height)
                     let now = timeline.date
                     let delta = now.timeIntervalSince(lastTick)
@@ -266,7 +266,7 @@ struct SnowfallOverlay: View {
                         field = current
                         lastTick = now
                     }
-                }
+                })
             }
             .onAppear {
                 scale = UIScreen.main.scale

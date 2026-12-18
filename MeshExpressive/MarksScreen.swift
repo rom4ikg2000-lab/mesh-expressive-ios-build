@@ -81,6 +81,7 @@ struct MarksScreen: View {
     @EnvironmentObject var diary: Diary
     @AppStorage(StudyPreferences.key) private var preferencesData = Data()
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var privacy = PrivacyModeStore.shared
     @State private var selectedForm: String?
     @State private var onlyFixable = false
     @State private var comments: [Int64: String] = [:]
@@ -125,20 +126,20 @@ struct MarksScreen: View {
                     Text("Даты").tag("dates")
                 }.pickerStyle(.segmented)
                 if viewMode == "dates" && !MarksGrouping.forms(scopedMarks).isEmpty { formChips }
-                if !fixable.isEmpty { fixableCard }
+                if !fixable.isEmpty { fixableCard.privacyMask(privacy.masksMarks) }
                 if viewMode == "subjects" && !onlyFixable {
                     if diary.scopedSubjects.isEmpty {
                         emptyState
                     } else {
                         ForEach(diary.scopedSubjects.sorted { ($0.subject.subject_name ?? "").localizedCaseInsensitiveCompare($1.subject.subject_name ?? "") == .orderedAscending }) { subject in
-                            subjectCard(subject)
+                            subjectCard(subject).privacyMask(privacy.masksMarks)
                         }
                     }
                 } else if groups.isEmpty {
                     emptyState
                 } else {
                     ForEach(groups) { group in
-                        dayCard(group)
+                        dayCard(group).privacyMask(privacy.masksMarks)
                     }
                 }
             }

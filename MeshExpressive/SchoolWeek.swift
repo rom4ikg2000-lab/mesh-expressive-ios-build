@@ -32,6 +32,14 @@ struct SchoolWeek {
     func move(_ date: Date, weeks: Int) -> Date {
         calendar.date(byAdding: .day, value: 7 * weeks, to: date) ?? date
     }
+
+    static func date(fromKey key: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        f.timeZone = .autoupdatingCurrent
+        return f.date(from: key)
+    }
 }
 
 extension Homework {

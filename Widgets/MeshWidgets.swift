@@ -220,7 +220,9 @@ struct CountdownWidgetView: View {
         guard parts.count == 2 else { return nil }
         let calendar = Calendar.current
         guard let target = calendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: entry.date) else { return nil }
-        return Int(target.timeIntervalSince(entry.date) / 60)
+        let secondsRemaining = target.timeIntervalSince(entry.date)
+        guard secondsRemaining >= 0 else { return nil }
+        return Int(secondsRemaining / 60)
     }
 
     var body: some View {
@@ -251,7 +253,7 @@ struct SummaryWidgetView: View {
             Text(entry.snapshot?.studentName ?? "Дневник").font(.caption.bold())
             HStack(spacing: 10) {
                 metric("Средний", entry.snapshot?.average.replacingOccurrences(of: ".", with: ",") ?? "—")
-                metric("Заданий", String(entry.snapshot?.homeworkCount ?? 0))
+                metric("Заданий", entry.snapshot?.homeworkLoaded == true ? String(entry.snapshot?.homeworkCount ?? 0) : "—")
                 metric("Баланс", entry.snapshot?.mealBalance ?? "—")
             }
             Spacer(minLength: 0)

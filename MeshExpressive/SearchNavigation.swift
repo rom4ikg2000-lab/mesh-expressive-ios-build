@@ -9,7 +9,7 @@ import SwiftUI
 
 enum MeshTab: String, CaseIterable, Identifiable, Codable {
     case dashboard, schedule, homework, marks, profile, meals, classmates, attendance
-    case portfolio, gifts, rating, softSkills, exams, gradebook, studentCard
+    case portfolio, gifts, rating, tournaments, softSkills, exams, gradebook, studentCard
 
     var id: String { rawValue }
 
@@ -36,6 +36,7 @@ enum MeshTab: String, CaseIterable, Identifiable, Codable {
         case .portfolio: return "Портфолио"
         case .gifts: return "Подарки"
         case .rating: return "Рейтинг"
+        case .tournaments: return "Турниры"
         case .softSkills: return "Навыки"
         case .exams: return "Экзамены"
         case .gradebook: return "Зачётка"
@@ -56,6 +57,7 @@ enum MeshTab: String, CaseIterable, Identifiable, Codable {
         case .portfolio: return "rosette"
         case .gifts: return "gift.fill"
         case .rating: return "trophy.fill"
+        case .tournaments: return "medal.fill"
         case .softSkills: return "brain.head.profile"
         case .exams: return "graduationcap.fill"
         case .gradebook: return "book.closed.fill"
@@ -76,6 +78,7 @@ enum MeshTab: String, CaseIterable, Identifiable, Codable {
         case .portfolio: return "Достижения, грамоты, олимпиады"
         case .gifts: return "Звезды, квесты, магазин, награды"
         case .rating: return "Класс, топ, лидеры"
+        case .tournaments: return "Турниры, звёзды, соревнования, задания"
         case .softSkills: return "SoftSkills, самооценка, учитель, дисциплина"
         case .exams: return "ЕГЭ, ОГЭ, подготовка"
         case .gradebook: return "Зачётка, экзамены, зачеты, курсовые, практика"
@@ -96,7 +99,7 @@ enum MeshTab: String, CaseIterable, Identifiable, Codable {
     /// Колледж добавляет зачётку и студбилет.
     static func dockOptions(college: Bool) -> [MeshTab] {
         var list: [MeshTab] = [.dashboard, .schedule, .homework, .marks, .profile, .meals, .classmates,
-                               .attendance, .portfolio, .gifts, .rating, .softSkills, .exams]
+                               .attendance, .portfolio, .gifts, .rating, .tournaments, .softSkills, .exams]
         if college { list += [.gradebook, .studentCard] }
         return list
     }
@@ -413,7 +416,7 @@ struct SearchableTabBar: View {
         case .schedule: return 1
         case .homework: return 2
         case .marks: return 3
-        case .profile, .meals, .classmates, .attendance, .portfolio, .gifts, .rating, .softSkills, .exams,
+        case .profile, .meals, .classmates, .attendance, .portfolio, .gifts, .rating, .tournaments, .softSkills, .exams,
              .gradebook, .studentCard: return 4
         }
     }
@@ -494,7 +497,8 @@ struct DockSearchSheet: View {
     var onSelect: (DockSearchResult) -> Void
 
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
-    private var results: [DockSearchResult] { index.search(query) }
+    private var normalizedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var results: [DockSearchResult] { index.search(normalizedQuery) }
 
     var body: some View {
         NavigationStack {
@@ -506,8 +510,14 @@ struct DockSearchSheet: View {
                         .autocorrectionDisabled()
                         .submitLabel(.search)
                     if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                            .buttonStyle(.plain)
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.tertiary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Очистить поиск")
                     }
                 }
                 .padding(12)
@@ -515,7 +525,7 @@ struct DockSearchSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
 
-                if query.isEmpty {
+                if normalizedQuery.isEmpty {
                     hints
                 } else if results.isEmpty {
                     VStack(spacing: 8) {

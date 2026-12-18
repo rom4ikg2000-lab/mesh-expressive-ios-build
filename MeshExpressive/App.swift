@@ -554,7 +554,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let activeRegion = region
         let absolutePath = RegionRegistry.rewritePath(path, for: activeRegion)
         let baseURL = activeRegion.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var components = URLComponents(string: baseURL + absolutePath)!
+        guard var components = URLComponents(string: baseURL + absolutePath) else { throw AuthError.invalidResponse }
         components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components.url else { throw AuthError.invalidResponse }
         var req = URLRequest(url: url)
@@ -563,35 +563,31 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var response: URLResponse
         do { (data, response) = try await readSession.data(for: req) }
         catch {
-            if let network = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code), let stored = try? Data(contentsOf: cacheURL(url)) {
-                let decoded = try JSONDecoder().decode(T.self, from: stored)
+            if let network = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code), let stored = try? Data(contentsOf: cacheURL(url)), let decoded = try? JSONDecoder().decode(T.self, from: stored) {
                 guard session == sessionGeneration else { throw CancellationError() }
                 offline = true
                 return decoded
             }
+            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
             throw error
         }
         if (response as? HTTPURLResponse)?.statusCode == 401 {
-            let task: Task<String, Error>
-            if let existing = refreshTask { task = existing }
-            else { task = Task { try await auth.refresh(region: activeRegion) }; refreshTask = task }
             do {
-                let newToken = try await task.value
+                let newToken = try await refreshAccessToken()
                 guard session == sessionGeneration else { throw CancellationError() }
-                refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
                 if requiresAuthToken(for: absolutePath) {
                     req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
                 }
                 (data, response) = try await readSession.data(for: req)
             } catch {
-                refreshTask = nil
                 if error is AuthError { sessionExpired = true }
                 throw error
             }
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard session == sessionGeneration else { throw CancellationError() }
+        if http.statusCode == 401 { sessionExpired = true }
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         let decoded = try JSONDecoder().decode(T.self, from: data)
         offline = false
@@ -611,7 +607,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let activeRegion = region
         let absolutePath = RegionRegistry.rewritePath(path, for: activeRegion)
         let baseURL = activeRegion.apiSchoolUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var components = URLComponents(string: baseURL + absolutePath)!
+        guard var components = URLComponents(string: baseURL + absolutePath) else { throw AuthError.invalidResponse }
         if !queryItems.isEmpty { components.queryItems = queryItems }
         guard let url = components.url else { throw AuthError.invalidResponse }
         var req = URLRequest(url: url)
@@ -621,18 +617,30 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         configureHeaders(for: &req, absolutePath: absolutePath, region: activeRegion, token: token, studentIdQuery: studentQuery, hasBody: body != nil)
         headers.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
 
-        var (data, response) = try await readSession.data(for: req)
+        var (data, response): (Data, URLResponse)
+        do { (data, response) = try await readSession.data(for: req) }
+        catch {
+            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+            throw error
+        }
         if (response as? HTTPURLResponse)?.statusCode == 401 {
-            let newToken = try await refreshAccessToken()
-            guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
-            req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
-            if requiresAuthToken(for: absolutePath) {
-                req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
+            do {
+                let newToken = try await refreshAccessToken()
+                guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
+                req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
+                if requiresAuthToken(for: absolutePath) {
+                    req.setValue(newToken, forHTTPHeaderField: "Auth-Token")
+                }
+                (data, response) = try await readSession.data(for: req)
+            } catch {
+                if error is AuthError { sessionExpired = true }
+                if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+                throw error
             }
-            (data, response) = try await readSession.data(for: req)
         }
         guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        if http.statusCode == 401 { sessionExpired = true }
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return (data, http)
     }
@@ -651,25 +659,28 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         if let globalRoleId {
             req.setValue(String(globalRoleId), forHTTPHeaderField: "x-mes-globalRoleId")
         }
-        var (data, response) = try await readSession.data(for: req)
+        var (data, response): (Data, URLResponse)
+        do { (data, response) = try await readSession.data(for: req) }
+        catch {
+            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+            throw error
+        }
         if authorized, (response as? HTTPURLResponse)?.statusCode == 401 {
-            let task: Task<String, Error>
-            if let existing = refreshTask { task = existing }
-            else { task = Task { try await auth.refresh() }; refreshTask = task }
             do {
-                let newToken = try await task.value
+                // Регион и Госуслуги — через общий refreshAccessToken, а не auth.refresh().
+                let newToken = try await refreshAccessToken()
                 guard session == sessionGeneration else { throw CancellationError() }
-                refreshTask = nil; self.token = newToken
                 req.setValue("Bearer " + newToken, forHTTPHeaderField: "Authorization")
                 (data, response) = try await readSession.data(for: req)
             } catch {
-                refreshTask = nil
                 if error is AuthError { sessionExpired = true }
+                if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
                 throw error
             }
         }
         guard session == sessionGeneration else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        if http.statusCode == 401 { sessionExpired = true }
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return data
     }
@@ -748,11 +759,16 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         catch { errors.append("Оценки: \(error.localizedDescription)") }
         do { let result: Payload<SubjectAverage> = try await get("subject_marks/short", query: ["student_id": id]); guard generation == refreshGeneration else { return }; subjects = result.payload ?? [] }
         catch { errors.append("Средние оценки: \(error.localizedDescription)") }
-        if let core: [CorePeriodsWrapperDTO] = try? await get("/api/ej/core/family/v1/periods_schedules", query: ["student_profile_id": id]), generation == refreshGeneration {
+        do {
+            let core: [CorePeriodsWrapperDTO] = try await get("/api/ej/core/family/v1/periods_schedules", query: ["student_profile_id": id])
+            guard generation == refreshGeneration else { return }
             corePeriods = core.flatMap { $0.periods ?? [] }
+        } catch {
+            guard generation == refreshGeneration else { return }
+            errors.append("Периоды: \(error.localizedDescription)")
         }
         do { let result: AttendanceResponse = try await get("attendance", query: ["student_id": id, "from": formatter.string(from: Calendar.current.date(byAdding: .day, value: -30, to: date) ?? date), "to": end]); guard generation == refreshGeneration else { return }; attendance = result.attendance ?? []; additionalError = nil }
-        catch { additionalError = error.localizedDescription }
+        catch { guard generation == refreshGeneration else { return }; additionalError = error.localizedDescription }
         guard generation == refreshGeneration else { return }
         self.error = errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
@@ -812,8 +828,14 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
 
     private func loadHomeworkWeek(_ student: Student, _ week: SchoolWeek, _ key: WeekRequest, _ generation: Int) async {
         do {
+            // Android грузит ДЗ за две недели назад и две вперёд — этого хватает
+            // вкладкам «Прошлые», «Активные» и «Все». Привязка к today, а не к
+            // выбранной неделе, чтобы вкладки не зависели от листания расписания.
+            let today = Date()
+            let rangeStart = formatter.string(from: Calendar.current.date(byAdding: .day, value: -14, to: today) ?? today)
+            let rangeEnd = formatter.string(from: Calendar.current.date(byAdding: .day, value: 14, to: today) ?? today)
             let result: Payload<Homework> = try await get("homeworks/short", query: [
-                "student_id": String(student.id), "from": week.startKey, "to": week.endKey,
+                "student_id": String(student.id), "from": rangeStart, "to": rangeEnd,
                 "sort_column": "date", "sort_direction": "asc"
             ])
             guard generation == weekGeneration, weekRequest == key, !Task.isCancelled else { return }
@@ -837,7 +859,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
     }
 
     func setHomeworkDone(_ homework: Homework) async {
-        guard let token else { return }
+        guard token != nil else { return }
         homeworkError = nil
 
         if region.isGosuslugiProvider {
@@ -866,18 +888,11 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             return
         }
 
-        guard let id = homework.homework_entry_student_id,
-              let url = writeURL("/api/family/mobile/v1/homeworks/\(id)/done") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = homework.is_done == true ? "DELETE" : "POST"
-        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        req.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        req.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
-        req.setValue("diary-mobile", forHTTPHeaderField: "client-type")
+        guard let id = homework.homework_entry_student_id else { return }
         do {
-            let (_, response) = try await URLSession.shared.data(for: req)
-            guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
-            guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+            // Через requestData: регион/колледж, общие заголовки, повтор после 401
+            // и подробное сообщение сервера вместо голого кода ошибки.
+            _ = try await requestData("/api/family/mobile/v1/homeworks/\(id)/done", method: homework.is_done == true ? "DELETE" : "POST")
             await refreshWeek()
         } catch { homeworkError = error.localizedDescription }
     }
@@ -904,7 +919,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         return StudyPeriodResolver.scopeSubject(subject, period: period, allMarks: result.payload ?? [], latestCompletedPeriodID: latestCompletedPeriodID).marks
     }
     func uploadHomework(_ homework: Homework, file: URL) async throws {
-        guard let id = homework.homework_entry_student_id, let token else { throw AuthError.invalidResponse }
+        guard let id = homework.homework_entry_student_id, token != nil else { throw AuthError.invalidResponse }
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         let bytes = try Data(contentsOf: file)
@@ -913,30 +928,22 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"multipartFile\"; filename=\"\(filename)\"\r\nContent-Type: \(mime)\r\n\r\n".utf8)
         body.append(bytes); body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        guard let url = writeURL("/api/family/mobile/v1/homeworks/\(id)/attachment", query: [URLQueryItem(name: "type", value: "lesson")]) else { throw AuthError.invalidResponse }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"; request.httpBody = body
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
-        request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
-        let (_, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        _ = try await requestData(
+            "/api/family/mobile/v1/homeworks/\(id)/attachment",
+            method: "POST",
+            queryItems: [URLQueryItem(name: "type", value: "lesson")],
+            headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"],
+            body: body
+        )
         await refreshWeek()
     }
     func deleteHomeworkAttachment(_ homework: Homework, attachment: HomeworkAttachment) async throws {
-        guard let homeworkID = homework.homework_entry_student_id, let fileID = attachment.file_id ?? attachment.id, let token else { throw AuthError.invalidResponse }
-        guard let url = writeURL("/api/family/mobile/v1/homeworks/\(homeworkID)/attachment", query: [URLQueryItem(name: "attachment_ids", value: String(fileID)), URLQueryItem(name: "type", value: "lesson")]) else { throw AuthError.invalidResponse }
-        var request = URLRequest(url: url); request.httpMethod = "DELETE"
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.setValue(profileID, forHTTPHeaderField: "Profile-Id")
-        request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
-        request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
-        let (_, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        guard let homeworkID = homework.homework_entry_student_id, let fileID = attachment.file_id ?? attachment.id, token != nil else { throw AuthError.invalidResponse }
+        _ = try await requestData(
+            "/api/family/mobile/v1/homeworks/\(homeworkID)/attachment",
+            method: "DELETE",
+            queryItems: [URLQueryItem(name: "attachment_ids", value: String(fileID)), URLQueryItem(name: "type", value: "lesson")]
+        )
         await refreshWeek()
     }
     var gameID: Int64? {
@@ -959,10 +966,15 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await URLSession.shared.data(for: request) }
+        catch {
+            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+            throw error
+        }
         guard session == sessionGeneration else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return data
     }
     func partnerLink(work: String, material: String, homework: Bool = false) async throws -> URL {
@@ -980,10 +992,15 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         if region.isCollege { request.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId") }
         request.setValue(region.mesSubsystem, forHTTPHeaderField: "x-mes-subsystem")
         request.setValue("diary-mobile", forHTTPHeaderField: "client-type")
-        let (data, response) = try await URLSession.shared.data(for: request, delegate: PartnerRedirect())
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await URLSession.shared.data(for: request, delegate: PartnerRedirect()) }
+        catch {
+            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+            throw error
+        }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         if (300..<400).contains(http.statusCode), let link = webLink(http.value(forHTTPHeaderField: "Location"), relativeTo: url) { return link }
-        guard (200..<300).contains(http.statusCode) else { throw AuthError.server(http.statusCode) }
+        guard (200..<300).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         let object = try? JSONDecoder().decode([String: String].self, from: data)
         let raw = object?["url"] ?? object?["link"] ?? String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let raw, raw.hasPrefix("/") || raw.lowercased().hasPrefix("https://") || raw.lowercased().hasPrefix("http://"),
@@ -1033,13 +1050,23 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         UNUserNotificationCenter.current().delegate = DiaryNotificationDelegate.shared
         // Нативную полоску вкладок прячем: вместо неё плавающий овал ExpressiveTabBar.
         UITabBar.appearance().isHidden = true
+        AppTypography.registerBundledFonts()
     }
 
     @StateObject private var diary = Diary()
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage(AppTypography.fontKey) private var appFontID = "SYSTEM"
+    @AppStorage(AppTypography.scaleKey) private var appFontScale = 1.0
+    @AppStorage("liquid_glass_enabled") private var liquidGlass = false
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(diary).environment(\.locale, Locale(identifier: "ru_RU")).preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+            let _ = (appFontID, appFontScale, liquidGlass)
+            ContentView()
+                .environmentObject(diary)
+                .environment(\.locale, Locale(identifier: "ru_RU"))
+                .environment(\.font, AppTypography.rootFont)
+                .dynamicTypeSize(AppTypography.dynamicTypeSize)
+                .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
         }.backgroundTask(.appRefresh(NotificationCenterHelper.refreshTaskID)) {
             let enabled = NotificationPreferences.load().enabled
             NotificationCenterHelper.scheduleBackgroundRefresh(enabled: enabled)
@@ -1062,12 +1089,14 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @State private var profileTab: MeshTab = .profile
     @State private var showManualToken = false
+    @State private var showQrLogin = false
     @State private var manualToken = ""
     @State private var customRegionURL = ""
     @State private var showCustomRegion = false
     @State private var pendingUpdate: AppRelease?
     @State private var updateMessage: String?
     @State private var showOnboarding = false
+    @ObservedObject private var privacy = PrivacyModeStore.shared
     var body: some View {
         Group {
             if diary.token == nil {
@@ -1113,76 +1142,155 @@ struct ContentView: View {
             if diary.student != nil { await diary.pollNotificationsAndChanges() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
+        .sheet(isPresented: $privacy.showSheet) { PrivacyModeSheet() }
+    }
+
+    private var loginPalette: ExpressivePalette {
+        ExpressivePalette(accent: ExpressiveAccent(rawValue: accentRaw) ?? .indigo, scheme: colorScheme, amoledDark: amoledDark)
     }
 
     @ViewBuilder private var loginView: some View {
-                ScrollView {
-                    VStack(spacing: 18) {
-                        Image(systemName: "book.closed.fill").font(.system(size: 52)).foregroundStyle(.indigo)
-                        Text("Дневник").font(.largeTitle.bold())
-                        Text("Выберите регион и войдите, чтобы открыть свой дневник МЭШ.").multilineTextAlignment(.center).foregroundStyle(.secondary)
-                        PromoBanner()
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Picker("Регион", selection: Binding(
-                                get: { diary.region.id },
-                                set: { id in
-                                    if let chosen = RegionRegistry.presets.first(where: { $0.id == id }) {
-                                        diary.selectRegion(chosen)
-                                    }
-                                }
-                            )) {
-                                ForEach(RegionRegistry.presets) { item in
-                                    Text(item.name).tag(item.id)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            Button(showCustomRegion ? "Скрыть свой сервер" : "Указать свой сервер…") {
-                                showCustomRegion.toggle()
-                            }.font(.caption)
-
-                            if showCustomRegion {
-                                HStack {
-                                    TextField("https://school.example.ru", text: $customRegionURL)
-                                        .textFieldStyle(.roundedBorder)
-                                        .autocapitalization(.none)
-                                        .disableAutocorrection(true)
-                                    Button("Выбрать") {
-                                        if let custom = RegionRegistry.custom(url: customRegionURL) {
-                                            diary.selectRegion(custom)
-                                            showCustomRegion = false
-                                        }
-                                    }.buttonStyle(.bordered)
-                                }
-                            }
-                        }
-                        .padding()
-                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-
-                        Button("Войти через \(diary.region.shortName)") { Task { await diary.login() } }
-                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(diary.busy)
-
-                        if showManualToken {
-                            VStack(spacing: 10) {
-                                SecureField("Токен доступа МЭШ", text: $manualToken)
-                                    .textFieldStyle(.roundedBorder)
-                                Button("Войти по токену") {
-                                    Task { await diary.loginWithManualToken(manualToken) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(diary.busy || manualToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
-                        } else {
-                            Button("Ввести токен вручную") { showManualToken = true }
-                                .font(.footnote)
-                        }
-
-                        if diary.busy { ProgressView() }
-                        if let error = diary.error { Text(error).foregroundStyle(.red).font(.footnote) }
-                    }.padding(28)
+        let palette = loginPalette
+        ScrollView {
+            VStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    Image(systemName: "book.closed.fill")
+                        .font(.system(size: 40, weight: .semibold))
+                        .foregroundStyle(palette.onPrimary)
+                        .frame(width: 84, height: 84)
+                        .background(palette.primary, in: Cookie7Shape())
+                        .accessibilityHidden(true)
+                    Text("Дневник Expressive").font(.largeTitle.bold())
+                    Text("Выберите регион и войдите, чтобы открыть расписание, задания и оценки.")
+                        .font(.subheadline)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
                 }
+                .padding(.top, 12)
+
+                PromoBanner()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Регион").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                    Picker("Регион", selection: Binding(
+                        get: { diary.region.id },
+                        set: { id in
+                            if let chosen = RegionRegistry.presets.first(where: { $0.id == id }) {
+                                diary.selectRegion(chosen)
+                            }
+                        }
+                    )) {
+                        ForEach(RegionRegistry.presets) { item in
+                            Text(item.name).tag(item.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .background(palette.surfaceContainerHigh.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    Button(showCustomRegion ? "Скрыть свой сервер" : "Указать свой сервер…") {
+                        withAnimation(.easeInOut(duration: 0.15)) { showCustomRegion.toggle() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(palette.primary)
+
+                    if showCustomRegion {
+                        HStack(spacing: 8) {
+                            TextField("https://school.example.ru", text: $customRegionURL)
+                                .textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button("Выбрать") {
+                                if let custom = RegionRegistry.custom(url: customRegionURL) {
+                                    diary.selectRegion(custom)
+                                    showCustomRegion = false
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surfaceContainerLow, in: ExpressiveShapes.card)
+
+                VStack(spacing: 10) {
+                    Button {
+                        Task { await diary.login() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if diary.busy { ProgressView().tint(palette.onPrimary) }
+                            Text(diary.busy ? "Входим…" : "Войти через \(diary.region.shortName)")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(palette.primary, in: Capsule())
+                        .foregroundStyle(palette.onPrimary)
+                    }
+                    .buttonStyle(ExpressiveBounceButtonStyle())
+                    .disabled(diary.busy)
+
+                    if diary.region.supportsQrLogin {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) { showQrLogin.toggle() }
+                        } label: {
+                            Label(showQrLogin ? "Скрыть QR-вход" : "Войти по QR-коду", systemImage: "qrcode")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(palette.surfaceContainerHigh.opacity(0.7), in: Capsule())
+                                .foregroundStyle(palette.primary)
+                        }
+                        .buttonStyle(ExpressiveBounceButtonStyle())
+                    }
+                }
+
+                if showQrLogin && diary.region.supportsQrLogin {
+                    QrLoginView { token in
+                        Task {
+                            await diary.loginWithManualToken(token)
+                            showQrLogin = false
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                if showManualToken {
+                    VStack(spacing: 10) {
+                        SecureField("Токен доступа МЭШ", text: $manualToken)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Войти по токену") {
+                            Task { await diary.loginWithManualToken(manualToken) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(diary.busy || manualToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(14)
+                    .background(palette.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                } else {
+                    Button("Ввести токен вручную") { showManualToken = true }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(palette.primary)
+                }
+
+                if let error = diary.error {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(error).font(.footnote).foregroundStyle(.primary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .background(palette.surfaceContainerHigh.opacity(0.8), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(20)
+        }
+        .background { ExpressiveWallpaperBackground() }
     }
 
     /// Снегопад: в шапке — тонкая полоса сверху, иначе — по всему экрану,
@@ -1227,6 +1335,9 @@ struct ContentView: View {
                 }
                     .environmentObject(diary)
             }
+            PrivacyQuickOffButton()
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 6)
             snowLayer
             if diary.sessionExpired {
                 SessionExpiredOverlay()
@@ -1258,6 +1369,7 @@ struct ContentView: View {
         case .portfolio: PortfolioView()
         case .gifts: GiftsView()
         case .rating: RankOverviewView()
+        case .tournaments: TournamentsView()
         case .softSkills: SoftSkillsView(diary: diary)
         case .exams: ResultsView()
         case .gradebook: GradebookView(diary: diary)
@@ -1358,8 +1470,16 @@ struct AttendanceView: View {
     @EnvironmentObject var diary: Diary
     var body: some View {
         List {
-            if let message = diary.additionalError { Text(message).foregroundStyle(.red) }
-            if diary.attendance.isEmpty && diary.additionalError == nil { Text("Нет записей за выбранный период").foregroundStyle(.secondary) }
+            if let message = diary.additionalError {
+                Text(message).foregroundStyle(.red)
+            } else if diary.attendance.isEmpty {
+                if diary.busy {
+                    HStack(spacing: 10) { ProgressView(); Text("Загружаем посещаемость…").foregroundStyle(.secondary) }
+                } else {
+                    ExpressiveEmptyState(icon: "checkmark.circle", title: "Нет записей", subtitle: "За выбранный период пропусков и опозданий не найдено.")
+                        .listRowBackground(Color.clear)
+                }
+            }
             ForEach(diary.attendance) { day in VStack(alignment: .leading, spacing: 4) { Text(readableDate(day.date)).font(.headline); if let summary = day.summary { Text(summary) }; if let detail = day.description { Text(detail).foregroundStyle(.secondary) } } }
         }.expressiveListStyle().navigationTitle("Посещаемость").refreshable { await diary.refresh() }
     }
@@ -1368,7 +1488,16 @@ struct VisitsView: View {
     @EnvironmentObject var diary: Diary
     var body: some View {
         List {
-            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["visits"] { Text(error).foregroundStyle(.red) }
+            if let error = diary.servicesErrors["identity"] ?? diary.servicesErrors["visits"] {
+                Text(error).foregroundStyle(.red)
+            } else if diary.visits.isEmpty {
+                if diary.serviceLoading {
+                    HStack(spacing: 10) { ProgressView(); Text("Загружаем проходы…").foregroundStyle(.secondary) }
+                } else {
+                    ExpressiveEmptyState(icon: "door.left.hand.open", title: "Проходов пока нет", subtitle: "Здесь появится время входа и выхода через турникеты.")
+                        .listRowBackground(Color.clear)
+                }
+            }
             ForEach(diary.visits) { day in Section(readableDate(day.date)) { ForEach(Array((day.visits ?? []).enumerated()), id: \.offset) { _, visit in VStack(alignment: .leading) { if let entry = visit.in { Text("Вход: \(entry)") }; if let exit = visit.out { Text("Выход: \(exit)") }; if let duration = visit.duration { Text("Время в школе: \(duration)").foregroundStyle(.secondary) } } } } }
         }.expressiveListStyle().navigationTitle("Проходы").task { await diary.refreshServices(section: "visits") }.refreshable { await diary.refreshServices(section: "visits") }
     }

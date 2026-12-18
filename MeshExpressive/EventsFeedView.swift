@@ -80,6 +80,7 @@ struct EventsFeedView: View {
                 .background(active ? palette.primary : Color.secondary.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func icon(for item: ServerNotificationItem) -> String {
@@ -105,6 +106,7 @@ struct EventsFeedView: View {
                     Spacer(minLength: 4)
                     if !seen.contains(item.effectiveID) {
                         Circle().fill(palette.primary).frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
                     }
                 }
                 Text(item.effectiveBody).font(.caption).foregroundStyle(.secondary)
@@ -116,6 +118,9 @@ struct EventsFeedView: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture { markRead(item) }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(seen.contains(item.effectiveID) ? Text("Прочитано") : Text("Не прочитано"))
+        .accessibilityAction(named: Text("Отметить прочитанным")) { markRead(item) }
     }
 
     private func markRead(_ item: ServerNotificationItem) {

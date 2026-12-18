@@ -20,6 +20,9 @@ struct RegionConfig: Identifiable, Codable, Hashable {
 
     var id: String { "\(rgn)-\(apiSchoolUrl)" }
     var isMoscowRegion: Bool { rgn == RegionRegistry.moscowID || rgn == RegionRegistry.moscowCollegeID }
+    /// В Татарстане вместо «Москвёнка» — «Обркарта».
+    var usesObrkarta: Bool { rgn == 16 }
+    var supportsQrLogin: Bool { isMoscowRegion && !isCollege && !usesObrkarta }
     var isGosuslugiProvider: Bool { providerType == .gosuslugiMySchool }
     var ejApiPrefix: String { isCollege ? "api/profeducation" : "api/ej" }
     var eventCalendarPrefix: String { isCollege ? "api/profeducation/eventcalendar" : "api/eventcalendar" }

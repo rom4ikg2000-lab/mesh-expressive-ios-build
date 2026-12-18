@@ -112,7 +112,8 @@ struct LessonWorkSection: View {
     private var window: DateInterval? { LessonWorkWindow.interval(day: lesson.dayKey, end: lesson.end_time, cancelled: lesson.cancelled, start: lesson.begin_time) }
     var body: some View {
         Section("Работа на уроке") {
-            TimelineView(.periodic(from: .now, by: 15)) { context in
+            TimelineView<PeriodicTimelineSchedule, AnyView>(.periodic(from: .now, by: 15)) { context in
+              AnyView(
               VStack(alignment: .leading, spacing: 10) {
                 if diary.region.isGosuslugiProvider {
                     Text("Прикрепление работы для этого региона пока недоступно.").foregroundStyle(.secondary)
@@ -139,6 +140,7 @@ struct LessonWorkSection: View {
                 }
               }
               .buttonStyle(.borderless)
+              )
             }
             if uploading { ProgressView("Прикрепляем работу") }
             if let message { Text(message).font(.footnote) }

@@ -288,12 +288,15 @@ extension Diary {
             }
         }
 
+        guard current() else { return delivered }
+
         // 2. Напоминание об истекающих точках — не чаще раза в день.
         if settings.pointExpiring, defaults.string(forKey: scope + ".expiring") != today {
             if let event = MarksNotifyRules.expiringEvent(MarksNotifyRules.expiringPoints(subjects, today: today)) {
                 await deliverMarksEvent(event, settings: settings)
-                defaults.set(today, forKey: scope + ".expiring")
                 delivered += 1
+                guard current() else { return delivered }
+                defaults.set(today, forKey: scope + ".expiring")
             }
         }
 

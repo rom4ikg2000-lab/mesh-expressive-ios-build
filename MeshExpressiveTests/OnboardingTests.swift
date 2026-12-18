@@ -5,8 +5,8 @@ import SwiftUI
 final class OnboardingTests: XCTestCase {
     func testStepsFollowAndroidOrderAndAnchors() {
         let steps = OnboardingContent.steps
-        XCTAssertEqual(steps.map(\.anchor), [.menu, .profile, .dock])
-        XCTAssertEqual(steps.map(\.arrow), [.topLeft, .topRight, .bottomCenter])
+        XCTAssertEqual(steps.map(\.anchor), [.menu, .profile, .dock, .dashboard, .search, .privacy])
+        XCTAssertEqual(steps.map(\.arrow), [.topLeft, .topRight, .bottomCenter, .topLeft, .bottomCenter, .topRight])
         XCTAssertEqual(Set(steps.map(\.id)).count, steps.count, "Идентификаторы шагов должны быть уникальны")
         XCTAssertTrue(steps.allSatisfy { !$0.title.isEmpty && !$0.description.isEmpty })
     }

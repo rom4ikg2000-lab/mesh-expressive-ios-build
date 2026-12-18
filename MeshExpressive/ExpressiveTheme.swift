@@ -70,12 +70,23 @@ struct ExpressivePalette {
         if scheme == .dark { return amoledDark ? .black : Color(hex: 0x141218) }
         return Color(hex: 0xFEF7FF)
     }
+    /// Liquid Glass: карточки становятся полупрозрачными и пропускают обои/градиент.
+    private var liquidGlass: Bool { UserDefaults.standard.bool(forKey: "liquid_glass_enabled") }
+
     var surfaceContainerLow: Color {
+        if liquidGlass {
+            if let dynamic { return dynamic.surfaceContainerLow.opacity(scheme == .dark ? 0.74 : 0.80) }
+            return scheme == .dark ? Color.white.opacity(amoledDark ? 0.09 : 0.12) : Color.white.opacity(0.58)
+        }
         if let dynamic { return dynamic.surfaceContainerLow }
         if scheme == .dark { return amoledDark ? Color(hex: 0x0A0A0A) : Color(hex: 0x1D1B20) }
         return Color(hex: 0xF7F2FA)
     }
     var surfaceContainerHigh: Color {
+        if liquidGlass {
+            if let dynamic { return dynamic.surfaceContainerHigh.opacity(scheme == .dark ? 0.82 : 0.86) }
+            return scheme == .dark ? Color.white.opacity(amoledDark ? 0.14 : 0.17) : Color.white.opacity(0.78)
+        }
         if let dynamic { return dynamic.surfaceContainerHigh }
         if scheme == .dark { return amoledDark ? Color(hex: 0x1A1A1A) : Color(hex: 0x2B2930) }
         return Color(hex: 0xECE6F0)
@@ -96,8 +107,19 @@ struct ExpressivePalette {
 
     static func markColors(for value: String?, scheme: ColorScheme) -> (fg: Color, bg: Color) {
         let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let upper = cleaned.uppercased()
         let num = Double(cleaned.replacingOccurrences(of: ",", with: ".")) ?? 0
-        if num >= 4.5 || cleaned == "5" || cleaned.uppercased() == "З" {
+        // Нечисловые отметки (З, А, ОСВ, Н/А) — как в Android: цветовые бейджи.
+        if ["З", "ЗЧ", "ЗАЧТЕНО", "А", "АТТЕСТОВАН"].contains(upper) {
+            return scheme == .dark ? (Color(hex: 0x81C784), Color(hex: 0x1B3B1D)) : (Color(hex: 0x2E7D32), Color(hex: 0xE8F5E9))
+        }
+        if ["ОСВ", "ОСВ."].contains(upper) {
+            return scheme == .dark ? (Color(hex: 0x64B5F6), Color(hex: 0x132F52)) : (Color(hex: 0x1565C0), Color(hex: 0xE3F2FD))
+        }
+        if ["Н/А", "НА", "Н/Д"].contains(upper) {
+            return scheme == .dark ? (Color(hex: 0xE57373), Color(hex: 0x3E1E22)) : (Color(hex: 0xC62828), Color(hex: 0xFFEBEE))
+        }
+        if num >= 4.5 || cleaned == "5" || upper == "З" {
             return scheme == .dark ? (Color(hex: 0x81C784), Color(hex: 0x1B3B1D)) : (Color(hex: 0x2E7D32), Color(hex: 0xE8F5E9))
         }
         if num >= 3.5 || cleaned == "4" {
@@ -198,10 +220,13 @@ struct ExpressiveMarkPlaque: View {
         let colors = ExpressivePalette.markColors(for: value, scheme: scheme)
         ZStack(alignment: .topTrailing) {
             Text(value ?? "—")
-                .font(.headline.bold())
+                .font((value ?? "").count > 2 ? .system(size: 11, weight: .bold) : .headline.bold())
+                .minimumScaleFactor(0.55)
+                .lineLimit(1)
                 .foregroundStyle(colors.fg)
                 .frame(width: 40, height: 40)
                 .background(colors.bg, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Оценка \(value ?? "—")\(weight.map { $0 > 1 ? ", вес \($0)" : "" } ?? "")")
             if let weight, weight > 1.0 {
                 Text(weight == floor(weight) ? "\(Int(weight))" : String(format: "%.1f", weight))
@@ -256,5 +281,37 @@ struct ExpressiveListModifier: ViewModifier {
 extension View {
     func expressiveListStyle() -> some View {
         modifier(ExpressiveListModifier())
+    }
+}
+
+
+/// Цветные блики для режима Liquid Glass: видны, когда обои не выбраны,
+/// и просвечивают через полупрозрачные карточки.
+struct LiquidGlassBackdrop: View {
+    let palette: ExpressivePalette
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Circle()
+                    .fill(palette.primary.opacity(palette.scheme == .dark ? 0.42 : 0.30))
+                    .frame(width: geo.size.width * 0.95)
+                    .blur(radius: 90)
+                    .offset(x: -geo.size.width * 0.28, y: -geo.size.height * 0.30)
+                Circle()
+                    .fill(Color(hex: 0x22D3EE).opacity(palette.scheme == .dark ? 0.22 : 0.22))
+                    .frame(width: geo.size.width * 0.85)
+                    .blur(radius: 100)
+                    .offset(x: geo.size.width * 0.35, y: -geo.size.height * 0.05)
+                Circle()
+                    .fill(Color(hex: 0xF472B6).opacity(palette.scheme == .dark ? 0.18 : 0.20))
+                    .frame(width: geo.size.width * 0.9)
+                    .blur(radius: 110)
+                    .offset(x: -geo.size.width * 0.10, y: geo.size.height * 0.34)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }

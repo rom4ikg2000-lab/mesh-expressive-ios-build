@@ -342,7 +342,7 @@ actor CdzSession {
     private func bootstrap() async -> Bool {
         let state = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let redirect = "https://uchebnik.mos.ru/authenticate?backurl=%2Fexam%2F&role=student&rgn=77"
-        var components = URLComponents(string: "https://school.mos.ru/v1/oauth/sudir/authorize")!
+        guard var components = URLComponents(string: "https://school.mos.ru/v1/oauth/sudir/authorize") else { return false }
         components.queryItems = [
             URLQueryItem(name: "client_id", value: "library"),
             URLQueryItem(name: "scope", value: "email phone profile oic_given_name oic_family_name oic_middle_name oic_birthdate"),
@@ -391,7 +391,7 @@ actor CdzSession {
               let returnedState = callbackComponents.queryItems?.first(where: { $0.name == "state" })?.value,
               returnedState == state else { return false }
 
-        var callbackPath = URLComponents(string: Self.baseURL + "/acl/api/session/callback")!
+        guard var callbackPath = URLComponents(string: Self.baseURL + "/acl/api/session/callback") else { return false }
         callbackPath.queryItems = [
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code", value: code),

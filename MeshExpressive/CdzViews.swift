@@ -107,34 +107,44 @@ struct CdzSolveView: View {
     @State private var showAi = false
     private var palette: ExpressivePalette { ExpressivePalette(colorScheme: colorScheme) }
 
-    var body: some View {
-        Group {
-            if model.phase == .result {
-                CdzResultView(model: model) {
-                    model.restart()
-                    dismiss()
-                }
-            } else if let task = model.currentTask {
-                game(task)
-            } else if model.phase == .loading {
-                VStack(spacing: 14) {
-                    ProgressView()
-                    Text(model.busy ? "Готовим задания…" : "Открываем попытку…")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.surface.ignoresSafeArea())
-            } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "doc.questionmark")
-                        .font(.system(size: 44)).foregroundStyle(.secondary)
-                    Text("Попытка не открыта").font(.headline)
-                    Button("Назад") { dismiss() }.buttonStyle(.bordered)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.surface.ignoresSafeArea())
+    @ViewBuilder private var phaseContent: some View {
+        if model.phase == .result {
+            CdzResultView(model: model) {
+                model.restart()
+                dismiss()
             }
+        } else if let task = model.currentTask {
+            game(task)
+        } else if model.phase == .loading {
+            loadingContent
+        } else {
+            notOpenedContent
         }
+    }
+
+    private var loadingContent: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+            Text(model.busy ? "Готовим задания…" : "Открываем попытку…")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.surface.ignoresSafeArea())
+    }
+
+    private var notOpenedContent: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.questionmark")
+                .font(.system(size: 44)).foregroundStyle(.secondary)
+            Text("Попытка не открыта").font(.headline)
+            Button("Назад") { dismiss() }.buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.surface.ignoresSafeArea())
+    }
+
+    var body: some View {
+        phaseContent
         .navigationTitle("Задание \(model.current + 1) из \(max(model.tasks.count, 1))")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -204,12 +214,7 @@ struct CdzSolveView: View {
                 Text("Попытка \(model.attemptID > 0 ? "#\(model.attemptID)" : "")")
                     .font(.footnote).foregroundStyle(.secondary)
                 Spacer()
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let seconds = max(0, Int(context.date.timeIntervalSince(model.startedAt)))
-                    Label(Self.duration(seconds), systemImage: "clock")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+                CdzTimerLabel(startedAt: model.startedAt)
             }
             ProgressView(value: model.progress)
                 .tint(palette.primary)
@@ -906,4 +911,26 @@ private struct CdzFallbackAnswer: View {
 
 private extension String {
     func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+}
+
+
+/// Таймер попытки вынесен в отдельную вьюху: так Swift 5.9 уверенно
+/// выводит тип замыкания TimelineView.
+private struct CdzTimerLabel: View {
+    let startedAt: Date
+
+    var body: some View {
+        TimelineView<PeriodicTimelineSchedule, AnyView>(.periodic(from: .now, by: 1)) { context in
+            let seconds = max(0, Int(context.date.timeIntervalSince(startedAt)))
+            return AnyView(
+                Label(Self.duration(seconds), systemImage: "clock")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            )
+        }
+    }
+
+    static func duration(_ total: Int) -> String {
+        String(format: "%02d:%02d", total / 60, total % 60)
+    }
 }

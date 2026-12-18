@@ -239,11 +239,20 @@ struct StorageSettingsView: View {
 
     private func clear(ids: Set<String>) {
         var removed = 0
+        var failed = 0
         for item in items where ids.contains(item.id) {
-            if AppStorageUsage.clear(item) { removed += 1 }
+            if AppStorageUsage.clear(item) {
+                removed += 1
+            } else {
+                failed += 1
+            }
         }
         items = AppStorageUsage.items()
-        message = removed > 0 ? "Удалено: \(removed)." : "Удалять нечего."
+        if failed > 0 {
+            message = "Удалено: \(removed). Не удалось удалить: \(failed)."
+        } else {
+            message = removed > 0 ? "Удалено: \(removed)." : "Удалять нечего."
+        }
     }
 }
 

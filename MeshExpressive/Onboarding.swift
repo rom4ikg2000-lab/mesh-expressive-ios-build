@@ -8,22 +8,25 @@ import SwiftUI
 // MARK: - Шаги
 
 enum OnboardingAnchor: String, CaseIterable, Codable {
-    case menu, profile, dock
+    case menu, profile, dock, dashboard, search, privacy
 
     /// Направление, в которое смотрит «клюв» подсказки.
     var arrow: OnboardingArrow {
         switch self {
         case .menu: return .topLeft
-        case .profile: return .topRight
-        case .dock: return .bottomCenter
+        case .profile, .privacy: return .topRight
+        case .dock, .search: return .bottomCenter
+        case .dashboard: return .topLeft
         }
     }
 
     var icon: String {
         switch self {
         case .menu: return "line.3.horizontal"
-        case .profile: return "person.crop.circle"
+        case .profile, .privacy: return "eye.slash"
         case .dock: return "rectangle.3.group"
+        case .dashboard: return "house.fill"
+        case .search: return "magnifyingglass"
         }
     }
 }
@@ -68,6 +71,21 @@ enum OnboardingContent {
             anchor: .dock,
             title: "Нижняя панель",
             description: "Панель переключает Главную, Уроки, Задания, Оценки и Профиль одним касанием. Состав вкладок меняется в настройках навигации."
+        ),
+        OnboardingStep(
+            anchor: .dashboard,
+            title: "Главная — всё важное сразу",
+            description: "Средний балл, баланс питания, уроки на сегодня и ближайшие задания. Лишние блоки можно скрыть в редакторе главного экрана (кнопка с плитками справа сверху)."
+        ),
+        OnboardingStep(
+            anchor: .search,
+            title: "Поиск по всему дневнику",
+            description: "Кнопка поиска над панелью ищет по предметам, заданиям, урокам и настройкам. Понимает раскладку: «ghbdtn» найдёт «привет»."
+        ),
+        OnboardingStep(
+            anchor: .privacy,
+            title: "Режим приватности",
+            description: "Двойной тап по имени в профиле открывает шторку скрытия данных: имя, школа, уроки, ДЗ и оценки размываются для скриншотов и показа экрана."
         )
     ]
 }
@@ -148,6 +166,24 @@ enum SpotlightGeometry {
                 rect: CGRect(x: 20, y: size.height - safeArea.bottom - height - 12, width: width, height: height),
                 cornerRadius: height / 2
             )
+        case .dashboard:
+            let width = max(0, size.width - 32)
+            return SpotlightFrame(
+                rect: CGRect(x: 16, y: safeArea.top + 64, width: width, height: min(150, size.height * 0.22)),
+                cornerRadius: 26
+            )
+        case .search:
+            let side: CGFloat = 52
+            return SpotlightFrame(
+                rect: CGRect(x: size.width - side - 20, y: size.height - safeArea.bottom - 64 - 12 - side - 6, width: side, height: side),
+                cornerRadius: side / 2
+            )
+        case .privacy:
+            let side = min(48, size.width * 0.14)
+            return SpotlightFrame(
+                rect: CGRect(x: size.width - side - 12, y: safeArea.top + 6, width: side, height: side),
+                cornerRadius: side / 2
+            )
         }
     }
 
@@ -159,9 +195,9 @@ enum SpotlightGeometry {
         let above = spotlight.rect.minY - cardHeight - 16
         let y: CGFloat
         switch anchor {
-        case .menu, .profile:
+        case .menu, .profile, .privacy, .dashboard:
             y = below
-        case .dock:
+        case .dock, .search:
             y = max(safeArea.top + 12, above)
         }
         return CGPoint(x: x, y: min(y, size.height - safeArea.bottom - cardHeight - 16))
@@ -309,7 +345,7 @@ struct OnboardingSettingsView: View {
             } header: {
                 Text("Обучение")
             } footer: {
-                Text("Тур показывается один раз после первого входа: подсвечивает профиль, вкладки и нижнюю панель. Его можно пройти заново в любой момент.")
+                Text("Тур показывается один раз после первого входа: подсвечивает меню, профиль, нижнюю панель, главный экран, поиск и режим приватности. Его можно пройти заново в любой момент.")
             }
 
             Section {

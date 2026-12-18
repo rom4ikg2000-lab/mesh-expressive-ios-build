@@ -101,6 +101,11 @@ struct RankOverviewView: View {
                         .pickerStyle(.segmented)
                         .frame(width: 170)
                     }
+                    HStack(spacing: 8) {
+                        periodPreset("За год", date: Date())
+                        periodPreset("За полугодие", date: semesterEnd)
+                        periodPreset("За месяц", date: Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date())
+                    }
                     Picker("Предмет", selection: $subjectID) {
                         Text("Все предметы").tag(nil as Int64?)
                         ForEach(diary.subjects) { subject in
@@ -123,6 +128,31 @@ struct RankOverviewView: View {
         .navigationTitle("Рейтинг класса")
         .task(id: "\(day.timeIntervalSince1970)/\(subjectID ?? 0)/\(period30)") { await load() }
         .refreshable { await load() }
+    }
+
+    private var semesterEnd: Date {
+        let calendar = Calendar.current
+        let now = Date()
+        let year = calendar.component(.year, from: now)
+        let month = calendar.component(.month, from: now)
+        if month >= 9 { return calendar.date(from: DateComponents(year: year, month: 12, day: 30)) ?? now }
+        return calendar.date(from: DateComponents(year: year, month: 5, day: 31)) ?? now
+    }
+
+    private func periodPreset(_ title: String, date: Date) -> some View {
+        let calendar = Calendar.current
+        let active = calendar.isDate(day, inSameDayAs: date)
+        return Button {
+            day = date
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(active ? palette.primary.opacity(0.16) : palette.surfaceContainerHigh.opacity(0.7), in: Capsule())
+                .foregroundStyle(active ? palette.primary : palette.onSurfaceVariant)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private var place: (RankRow) -> Int? { period30 ? { $0.place30 } : { $0.place } }

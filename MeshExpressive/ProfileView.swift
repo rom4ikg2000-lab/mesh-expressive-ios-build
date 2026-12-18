@@ -5,6 +5,7 @@ import SwiftUI
 struct ProfileView: View {
     @EnvironmentObject var diary: Diary
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var privacy = PrivacyModeStore.shared
     @Binding var pendingUpdate: AppRelease?
     @Binding var updateMessage: String?
     @State private var avatarURL: URL?
@@ -56,6 +57,7 @@ struct ProfileView: View {
                     tile("Рейтинг", subtitle: "Место в классе", icon: "chart.bar", tint: .indigo) { RankOverviewView() }
                     tile("Кружки", subtitle: "Мои и каталог", icon: "figure.gymnastics", tint: .mint) { CirclesScreen() }
                     tile("Подарки", subtitle: "И звёзды", icon: "gift", tint: .pink) { GiftsView() }
+                    tile("Турниры", subtitle: "Задания за звёзды", icon: "medal", tint: .purple) { TournamentsView() }
                     tile("Уровень", subtitle: "Звёзды и награды", icon: "star.circle", tint: .orange) { GameProfileView() }
                     tile("Питание", subtitle: "Баланс и заказы", icon: "fork.knife", tint: .green) { MealsScreen() }
                 }
@@ -67,13 +69,11 @@ struct ProfileView: View {
         }
         .background { ExpressiveWallpaperBackground() }
         .navigationTitle("Профиль")
+        .onTapGesture(count: 2) { privacy.showSheet = true }
         .task(id: "\(diary.student?.id ?? 0)/\(diary.currentStudentGeneration)/\(diary.currentSessionGeneration)/\(diary.avatarRevision)") { await reloadAvatar() }
     }
 
-    private var initials: String {
-        let parts = (diary.student?.title ?? "Ученик").split(separator: " ").map(String.init)
-        return parts.prefix(2).compactMap { $0.first }.map(String.init).joined()
-    }
+    private var initials: String { ProfileNameSettings.initials(for: diary.student) }
 
     private var profileHeader: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -92,6 +92,7 @@ struct ProfileView: View {
                                 }
                             }
                             .overlay { Circle().stroke(.white.opacity(0.5), lineWidth: 1) }
+                            .privacyMask(privacy.masksName)
                             .overlay(alignment: .bottomTrailing) {
                                 Image(systemName: "camera.fill")
                                     .font(.system(size: 9, weight: .bold))
@@ -105,15 +106,18 @@ struct ProfileView: View {
                 .accessibilityLabel("Изменить аватар")
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(diary.student?.title ?? "Ученик")
+                        Text(ProfileNameSettings.effective(for: diary.student))
                             .font(.title3.bold())
                             .foregroundStyle(.primary)
+                            .privacyMask(privacy.masksName)
                         if let grade = diary.student?.class_name, !grade.isEmpty {
                             Text(grade).font(.subheadline).foregroundStyle(.secondary)
+                                .privacyMask(privacy.masksSchool)
                         }
                         Text(diary.region.shortName)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .privacyMask(privacy.masksSchool)
                     }
                 Spacer(minLength: 0)
             }
@@ -183,6 +187,42 @@ struct ProfileView: View {
         .buttonStyle(.plain)
     }
 
+    private var settingsLinksPrimary: some View {
+        Group {
+            NavigationLink("Приватность (скрытие данных)") { PrivacySettingsInlineView() }
+                .font(.subheadline)
+            NavigationLink("Настройки и уведомления") { SettingsView() }
+                .font(.subheadline)
+            NavigationLink("Внешний вид и обои") { AppearanceSettingsView() }
+                .font(.subheadline)
+            NavigationLink("Шрифт и масштаб текста") { TypographySettingsView() }
+                .font(.subheadline)
+            NavigationLink("Иконка приложения") { AppIconSettingsView() }
+                .font(.subheadline)
+            NavigationLink("Своё имя в профиле") { ProfileIdentitySettingsView() }
+                .font(.subheadline)
+        }
+    }
+
+    private var settingsLinksMore: some View {
+        Group {
+            NavigationLink("Учёба и стартовый экран") { StudySettingsView() }
+                .font(.subheadline)
+            NavigationLink("Главный экран и поиск") { NavigationSettingsView() }
+                .font(.subheadline)
+            NavigationLink("Обучение и тур по приложению") { OnboardingSettingsView() }
+                .font(.subheadline)
+            NavigationLink("Сборки и обновления") { ReleasesView() }
+                .font(.subheadline)
+            NavigationLink("Память и кеш") { StorageSettingsView() }
+                .font(.subheadline)
+            NavigationLink("Диагностика сети") { NetworkDiagnosticsView() }
+                .font(.subheadline)
+            NavigationLink("ИИ-помощник для ЦДЗ") { AiSettingsView() }
+                .font(.subheadline)
+        }
+    }
+
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Настройки и аккаунт")
@@ -198,32 +238,8 @@ struct ProfileView: View {
                 .pickerStyle(.menu)
             }
 
-            NavigationLink("Настройки и уведомления") { SettingsView() }
-                .font(.subheadline)
-
-            NavigationLink("Внешний вид и обои") { AppearanceSettingsView() }
-                .font(.subheadline)
-
-            NavigationLink("Учёба и стартовый экран") { StudySettingsView() }
-                .font(.subheadline)
-
-            NavigationLink("Главный экран и поиск") { NavigationSettingsView() }
-                .font(.subheadline)
-
-            NavigationLink("Обучение и тур по приложению") { OnboardingSettingsView() }
-                .font(.subheadline)
-
-            NavigationLink("Сборки и обновления") { ReleasesView() }
-                .font(.subheadline)
-
-            NavigationLink("Память и кеш") { StorageSettingsView() }
-                .font(.subheadline)
-
-            NavigationLink("Диагностика сети") { NetworkDiagnosticsView() }
-                .font(.subheadline)
-
-            NavigationLink("ИИ-помощник для ЦДЗ") { AiSettingsView() }
-                .font(.subheadline)
+            settingsLinksPrimary
+            settingsLinksMore
 
             if let error = diary.error { Text(error).font(.caption).foregroundStyle(.red) }
             if diary.offline {
