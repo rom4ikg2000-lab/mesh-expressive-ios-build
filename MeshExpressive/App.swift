@@ -75,6 +75,7 @@ struct Lesson: Decodable, Identifiable {
     var marks: [LessonMark] = []
     var isControlWork = false
     var lessonFormName: String? = nil
+    var originEvent: CalendarEvent? = nil
     enum CodingKeys: String, CodingKey { case id, subject_name, begin_time, end_time, room_name }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -102,6 +103,7 @@ struct Lesson: Decodable, Identifiable {
         marks = event.marks ?? []
         lessonFormName = event.lesson_form?.name
         isControlWork = ["THEMATIC_TEST", "MODULE_TEST"].contains(event.course_lesson_type ?? "") || (event.lesson_form?.name?.localizedCaseInsensitiveContains("контрольн") ?? false)
+        originEvent = event
     }
 }
 struct CalendarEvents: Decodable { let response: [CalendarEvent]? }
@@ -524,6 +526,10 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
             req.setValue(RegionRegistry.collegeRoleId, forHTTPHeaderField: "X-Mes-RoleId")
         } else if isMoscowRegion && !activeRegion.isCollege && isFamilyMobilePath {
             req.setValue("1", forHTTPHeaderField: "X-Mes-RoleId")
+        } else if isMoscowRegion && !activeRegion.isCollege && absolutePath.hasPrefix("/api/ej/workbook/") {
+            // workBook/periods без этого заголовка отвечает 401
+            // «Отсутствует заголовок X-Mes-RoleId», хотя сессия жива.
+            req.setValue("1", forHTTPHeaderField: "X-Mes-RoleId")
         }
 
         if requiresAuthToken(for: absolutePath) {
@@ -575,6 +581,9 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var response: URLResponse
         do { (data, response) = try await readSession.data(for: req) }
         catch {
+            // Отмена запроса при уходе с экрана — нормальная навигация,
+            // а не сетевая ошибка: не пишем в журнал и не пугаем баннером.
+            if let network = error as? URLError, network.code == .cancelled { throw CancellationError() }
             if let network = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code), let stored = try? Data(contentsOf: cacheURL(url)), let decoded = try? JSONDecoder().decode(T.self, from: stored) {
                 guard session == sessionGeneration else { throw CancellationError() }
                 offline = true
@@ -637,6 +646,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var (data, response): (Data, URLResponse)
         do { (data, response) = try await readSession.data(for: req) }
         catch {
+            if let network = error as? URLError, network.code == .cancelled { throw CancellationError() }
             if error is URLError {
                 logNetwork(error, method: method, path: absolutePath)
                 throw AuthError.network(NetworkErrorMessage.describe(error))
@@ -684,6 +694,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var (data, response): (Data, URLResponse)
         do { (data, response) = try await readSession.data(for: req) }
         catch {
+            if let network = error as? URLError, network.code == .cancelled { throw CancellationError() }
             if error is URLError {
                 logNetwork(error, method: "GET", path: url.absoluteString)
                 throw AuthError.network(NetworkErrorMessage.describe(error))
@@ -927,8 +938,18 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard let student else { throw AuthError.invalidResponse }
         guard Int64(lesson.id) != nil else { throw AuthError.invalidResponse }
         if let source = lesson.eventSource {
-            let event: CalendarEvent = try await get("/api/eventcalendar/v1/api/events/\(lesson.id)", query: source.isEmpty ? [:] : ["source": source])
-            return LessonDetail(event: event)
+            do {
+                let event: CalendarEvent = try await get("/api/eventcalendar/v1/api/events/\(lesson.id)", query: source.isEmpty ? [:] : ["source": source])
+                return LessonDetail(event: event)
+            } catch {
+                if case let .serverDetail(status, _) = (error as? AuthError) ?? .invalidResponse, status == 404 {
+                    // Событие удалено/недоступно на сервере — рендерим из данных
+                    // недельного расписания (expand=homework,materials,marks),
+                    // а не пугаем пользователя красным экраном.
+                    if let event = lesson.originEvent { return LessonDetail(event: event) }
+                }
+                throw error
+            }
         }
         return try await get("lesson_schedule_items/\(lesson.id)", query: ["student_id": String(student.id), "person_id": student.contingent_guid ?? String(student.id), "type": "PLAN"])
     }

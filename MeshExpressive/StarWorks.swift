@@ -12,6 +12,46 @@ struct GameWork: Decodable, Identifiable {
     let isCompleted: Bool?
     let workSubType: WorkSubType?
     let materials: [Material]?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Сервер отдаёт числа то числом, то строкой — жёсткий декодинг падал
+        // с «Данные не удалось прочитать, так как они имеют неверный формат».
+        id = GameWork.flexString(c, .id) ?? UUID().uuidString
+        name = GameWork.flexString(c, .name)
+        title = GameWork.flexString(c, .title)
+        description = GameWork.flexString(c, .description)
+        points = GameWork.flexInt(c, .points)
+        coinsCount = GameWork.flexInt(c, .coinsCount)
+        isPointsAvailable = GameWork.flexBool(c, .isPointsAvailable)
+        state = GameWork.flexString(c, .state)
+        isCompleted = GameWork.flexBool(c, .isCompleted)
+        workSubType = try? c.decodeIfPresent(WorkSubType.self, forKey: .workSubType)
+        materials = try? c.decodeIfPresent([Material].self, forKey: .materials)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, title, description, points, coinsCount, isPointsAvailable, state, isCompleted, workSubType, materials
+    }
+
+    static func flexString(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> String? {
+        if let v = try? c.decode(String.self, forKey: key) { return v }
+        if let v = try? c.decode(Int64.self, forKey: key) { return String(v) }
+        if let v = try? c.decode(Double.self, forKey: key) { return String(v) }
+        return nil
+    }
+    static func flexInt(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {
+        if let v = try? c.decode(Int.self, forKey: key) { return v }
+        if let v = try? c.decode(Double.self, forKey: key) { return Int(v) }
+        if let v = try? c.decode(String.self, forKey: key) { return Int(v) ?? (Double(v).flatMap(Int.init)) }
+        return nil
+    }
+    static func flexBool(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Bool? {
+        if let v = try? c.decode(Bool.self, forKey: key) { return v }
+        if let v = try? c.decode(String.self, forKey: key) { return ["true", "1", "yes"].contains(v.lowercased()) }
+        if let v = try? c.decode(Int.self, forKey: key) { return v != 0 }
+        return nil
+    }
     struct Material: Decodable {
         let externalId, title, name: String?
     }

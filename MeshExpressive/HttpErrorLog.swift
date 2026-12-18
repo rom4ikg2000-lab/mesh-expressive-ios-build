@@ -27,6 +27,7 @@ struct HttpErrorEvent: Identifiable, Codable {
 
     @Published var events: [HttpErrorEvent] = []
     private var lastCapture: [Int: Date] = [:]
+    private var lastRecord: [String: Date] = [:]
     private static let maxEvents = 200
 
     private var file: URL {
@@ -44,6 +45,13 @@ struct HttpErrorEvent: Identifiable, Codable {
         message: String,
         capture: Bool = true
     ) {
+        // Один и тот же path+status чаще раза в минуту (поллинг, повторы) —
+        // дубликат: не захламляем журнал и не дёргаем баннер.
+        let dedupeKey = "\(max(status, 0))|\(path)"
+        let now = Date()
+        if let previous = lastRecord[dedupeKey], now.timeIntervalSince(previous) < 60 { return }
+        lastRecord[dedupeKey] = now
+
         let event = HttpErrorEvent(
             id: UUID(),
             timestamp: Date(),

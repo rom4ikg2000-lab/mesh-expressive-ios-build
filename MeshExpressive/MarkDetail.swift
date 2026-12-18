@@ -276,7 +276,9 @@ struct MarkDetailView: View {
         do {
             let (data, _) = try await diary.requestData(
                 "/api/family/mobile/v1/marks/\(markID)",
-                queryItems: [URLQueryItem(name: "person_id", value: String(student.id))],
+                // Сервер ждёт GUID ученика: с числовым id отвечает 400
+                // "Error converting incoming request parameters".
+                queryItems: [URLQueryItem(name: "person_id", value: student.contingent_guid ?? String(student.id))],
                 headers: ["client-type": "diary-mobile"]
             )
             detail = try JSONDecoder().decode(MarkDetailDTO.self, from: data)
