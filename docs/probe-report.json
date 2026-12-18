@@ -1,0 +1,146 @@
+[
+  {
+    "label" : "Профиль (ACL)",
+    "ms" : 271,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/ej\/acl\/v1\/mod-acl\/users\/profile_info",
+    "status" : 200
+  },
+  {
+    "label" : "Профиль",
+    "ms" : 191,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/family\/mobile\/v1\/profile",
+    "status" : 200
+  },
+  {
+    "label" : "Периоды",
+    "ms" : 81,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/ej\/core\/family\/v1\/periods_schedules",
+    "status" : 200
+  },
+  {
+    "label" : "Расписание (неделя)",
+    "ms" : 331,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/eventcalendar\/v1\/api\/events",
+    "status" : 200
+  },
+  {
+    "label" : "Урок (подробно)",
+    "ms" : 49,
+    "note" : "Некорректный запрос (HTTP 400). Подробности: Required request parameter 'source' for method parameter type SourceType is not present",
+    "ok" : false,
+    "path" : "\/api\/eventcalendar\/v1\/api\/events\/1911",
+    "status" : 400
+  },
+  {
+    "label" : "Домашние задания",
+    "ms" : 399,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "homeworks\/short",
+    "status" : 200
+  },
+  {
+    "label" : "Оценки",
+    "ms" : 589,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "marks",
+    "status" : 200
+  },
+  {
+    "label" : "Рейтинг класса",
+    "ms" : 72,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/ej\/rating\/v1\/rank\/class",
+    "status" : 200
+  },
+  {
+    "label" : "Геймификация (профиль)",
+    "ms" : 51,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/gamification\/v1\/profiles",
+    "status" : 200
+  },
+  {
+    "label" : "Питание (баланс)",
+    "ms" : 38,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/food\/meals\/v3\/clients\/balance",
+    "status" : 200
+  },
+  {
+    "label" : "Питание (история)",
+    "ms" : 169,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/food\/meals\/v3\/orders",
+    "status" : 200
+  },
+  {
+    "label" : "Питание (меню)",
+    "ms" : 156,
+    "note" : "Некорректный запрос (HTTP 400). Подробности: Required request parameter 'from' for method parameter type LocalDate is not present",
+    "ok" : false,
+    "path" : "\/api\/food\/meals\/v3\/menu\/complexes",
+    "status" : 400
+  },
+  {
+    "label" : "Проходная (входы)",
+    "ms" : 68,
+    "note" : "Некорректный запрос (HTTP 400). Подробности: {\"code\":400,\"description\":\"Период должен быть меньше или равен 7 дней\",\"details\":{\"path\":\"\/visit_durations\",\"exception\":\"ru.mos.mes.libs.common.dit.error.exception.ApplicationException\",\"timestamp\":\"2",
+    "ok" : false,
+    "path" : "\/api\/pass\/entrances\/v1\/visit_durations",
+    "status" : 400
+  },
+  {
+    "label" : "Портфолио (награды)",
+    "ms" : 110,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/portfolio\/app\/persons\/05879cf4-c049-4634-814c-e579d4e2fadc\/rewards\/list",
+    "status" : 200
+  },
+  {
+    "label" : "Портфолио (события)",
+    "ms" : 112,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/portfolio\/app\/persons\/05879cf4-c049-4634-814c-e579d4e2fadc\/events\/list",
+    "status" : 200
+  },
+  {
+    "label" : "Мед. рекомендации",
+    "ms" : 53,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/ej\/core\/family\/v1\/emias_medical_recommendations",
+    "status" : 200
+  },
+  {
+    "label" : "Настройки округления",
+    "ms" : 45,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/ej\/core\/family\/v1\/school_settings\/rounding_limits",
+    "status" : 200
+  },
+  {
+    "label" : "Аватар",
+    "ms" : 44,
+    "note" : "OK",
+    "ok" : true,
+    "path" : "\/api\/avatarmanagement\/v1\/05879cf4-c049-4634-814c-e579d4e2fadc",
+    "status" : 200
+  }
+]

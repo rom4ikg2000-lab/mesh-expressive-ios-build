@@ -1184,7 +1184,7 @@ struct ContentView: View {
             }
             if defaults.bool(forKey: "mesh_http_probe_once") {
                 defaults.set(false, forKey: "mesh_http_probe_once")
-                await APIProbe.run()
+                await APIProbe.run(diary)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
