@@ -94,3 +94,5 @@ xcodebuild -project MeshExpressive.xcodeproj -scheme MeshExpressive \
 ## Благодарности и лицензия
 
 Спасибо [авторам Android-версии Mesh Expressive](https://github.com/ametistik1337/mesh_expressive), на которой основана работа над портом. Уведомление о лицензии исходного Android-проекта доступно в файле [LICENSE-ANDROID](LICENSE-ANDROID). Этот файл относится к Android-проекту; условия для остальных частей репозитория следует уточнять отдельно.
+
+Список участников — в [CONTRIBUTORS.md](CONTRIBUTORS.md).
