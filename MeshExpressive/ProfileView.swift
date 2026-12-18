@@ -216,6 +216,8 @@ struct ProfileView: View {
                 .font(.subheadline)
             NavigationLink("Память и кеш") { StorageSettingsView() }
                 .font(.subheadline)
+            NavigationLink("HTTP-ошибки и скриншоты") { HttpErrorLogView() }
+                .font(.subheadline)
             NavigationLink("Диагностика сети") { NetworkDiagnosticsView() }
                 .font(.subheadline)
             NavigationLink("ИИ-помощник для ЦДЗ") { AiSettingsView() }

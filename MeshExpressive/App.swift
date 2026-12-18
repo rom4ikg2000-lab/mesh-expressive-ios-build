@@ -548,6 +548,18 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
     }
 
+    /// Пишем ошибку в журнал: статус, пользовательское сообщение и скриншот.
+    private func logHTTP(_ status: Int, method: String, path: String, body: Data = Data(), note: String? = nil) {
+        guard status >= 400 else { return }
+        let detail = String(data: body, encoding: .utf8) ?? ""
+        let message = note ?? (AuthError.serverDetail(status, detail).errorDescription ?? "HTTP \(status)")
+        HttpErrorLog.shared.record(status: status, method: method, path: path, detail: detail, message: message, capture: note == nil)
+    }
+
+    private func logNetwork(_ error: Error, method: String, path: String) {
+        HttpErrorLog.shared.record(status: 0, method: method, path: path, message: NetworkErrorMessage.describe(error))
+    }
+
     func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard let token else { throw AuthError.missingToken }
         let session = sessionGeneration
@@ -568,10 +580,14 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
                 offline = true
                 return decoded
             }
-            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+            if error is URLError {
+                logNetwork(error, method: "GET", path: absolutePath)
+                throw AuthError.network(NetworkErrorMessage.describe(error))
+            }
             throw error
         }
         if (response as? HTTPURLResponse)?.statusCode == 401 {
+            logHTTP(401, method: "GET", path: absolutePath, note: "Токен устарел — выполняем обновление сессии")
             do {
                 let newToken = try await refreshAccessToken()
                 guard session == sessionGeneration else { throw CancellationError() }
@@ -588,6 +604,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         guard session == sessionGeneration else { throw CancellationError() }
         if http.statusCode == 401 { sessionExpired = true }
+        logHTTP(http.statusCode, method: "GET", path: absolutePath, body: data)
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         let decoded = try JSONDecoder().decode(T.self, from: data)
         offline = false
@@ -620,10 +637,14 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var (data, response): (Data, URLResponse)
         do { (data, response) = try await readSession.data(for: req) }
         catch {
-            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+            if error is URLError {
+                logNetwork(error, method: method, path: absolutePath)
+                throw AuthError.network(NetworkErrorMessage.describe(error))
+            }
             throw error
         }
         if (response as? HTTPURLResponse)?.statusCode == 401 {
+            logHTTP(401, method: method, path: absolutePath, note: "Токен устарел — выполняем обновление сессии")
             do {
                 let newToken = try await refreshAccessToken()
                 guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
@@ -641,6 +662,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard session == sessionGeneration, !Task.isCancelled else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         if http.statusCode == 401 { sessionExpired = true }
+        logHTTP(http.statusCode, method: method, path: absolutePath, body: data)
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return (data, http)
     }
@@ -662,10 +684,14 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         var (data, response): (Data, URLResponse)
         do { (data, response) = try await readSession.data(for: req) }
         catch {
-            if error is URLError { throw AuthError.network(NetworkErrorMessage.describe(error)) }
+            if error is URLError {
+                logNetwork(error, method: "GET", path: url.absoluteString)
+                throw AuthError.network(NetworkErrorMessage.describe(error))
+            }
             throw error
         }
         if authorized, (response as? HTTPURLResponse)?.statusCode == 401 {
+            logHTTP(401, method: "GET", path: url.absoluteString, note: "Токен устарел — выполняем обновление сессии")
             do {
                 // Регион и Госуслуги — через общий refreshAccessToken, а не auth.refresh().
                 let newToken = try await refreshAccessToken()
@@ -681,6 +707,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         guard session == sessionGeneration else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         if http.statusCode == 401 { sessionExpired = true }
+        logHTTP(http.statusCode, method: "GET", path: url.absoluteString, body: data)
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return data
     }
@@ -974,6 +1001,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
         guard session == sessionGeneration else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
+        logHTTP(http.statusCode, method: request.httpMethod ?? "GET", path: url.path, body: data)
         guard (200...299).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         return data
     }
@@ -1000,6 +1028,7 @@ func marksForSubject(_ subject: SubjectAverage, from marks: [Mark]) -> [Mark] {
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse }
         if (300..<400).contains(http.statusCode), let link = webLink(http.value(forHTTPHeaderField: "Location"), relativeTo: url) { return link }
+        logHTTP(http.statusCode, method: "GET", path: url.path, body: data)
         guard (200..<300).contains(http.statusCode) else { throw AuthError.serverDetail(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         let object = try? JSONDecoder().decode([String: String].self, from: data)
         let raw = object?["url"] ?? object?["link"] ?? String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1090,6 +1119,7 @@ struct ContentView: View {
     @State private var profileTab: MeshTab = .profile
     @State private var showManualToken = false
     @State private var showQrLogin = false
+    @State private var captureToast: String?
     @State private var manualToken = ""
     @State private var customRegionURL = ""
     @State private var showCustomRegion = false
@@ -1097,6 +1127,8 @@ struct ContentView: View {
     @State private var updateMessage: String?
     @State private var showOnboarding = false
     @ObservedObject private var privacy = PrivacyModeStore.shared
+    @ObservedObject private var errorLog = HttpErrorLog.shared
+    @State private var showErrorLog = false
     var body: some View {
         Group {
             if diary.token == nil {
@@ -1141,8 +1173,29 @@ struct ContentView: View {
         .task(id: diary.student?.id) {
             if diary.student != nil { await diary.pollNotificationsAndChanges() }
         }
+        .task {
+            let defaults = UserDefaults.standard
+            // Диагностические флаги выставляются перед запуском через SSH.
+            // Скриншот стартового экрана и разовый HTTP-проб при наличии флагов.
+            if defaults.bool(forKey: "mesh_capture_launch") {
+                defaults.set(false, forKey: "mesh_capture_launch")
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                ScreenCapture.capture(label: "launch")
+            }
+            if defaults.bool(forKey: "mesh_http_probe_once") {
+                defaults.set(false, forKey: "mesh_http_probe_once")
+                await APIProbe.run()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in diary.followPhoneDay() }
         .sheet(isPresented: $privacy.showSheet) { PrivacyModeSheet() }
+    }
+
+    /// Баннер показываем 30 секунд после ошибки, чтобы не висел вечно.
+    private func latestVisible(_ event: HttpErrorEvent) -> String? {
+        let age = Date().timeIntervalSince(event.timestamp)
+        guard age >= 0, age < 30 else { return nil }
+        return event.message
     }
 
     private var loginPalette: ExpressivePalette {
@@ -1335,6 +1388,28 @@ struct ContentView: View {
                 }
                     .environmentObject(diary)
             }
+            Button {
+                if let url = ScreenCapture.capture(label: "manual") {
+                    captureToast = "Скриншот сохранён: \(url.lastPathComponent)"
+                    Task {
+                        try? await Task.sleep(nanoseconds: 2_200_000_000)
+                        await MainActor.run { captureToast = nil }
+                    }
+                }
+            } label: {
+                Image(systemName: "camera.viewfinder")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 42, height: 42)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .foregroundStyle(loginPalette.primary)
+                    .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+            }
+            .buttonStyle(.plain)
+            .frame(maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.bottom, 100)
+            .padding(.leading, 12)
+            .accessibilityLabel("Сделать скриншот экрана")
+
             PrivacyQuickOffButton()
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(.top, 6)
@@ -1345,6 +1420,45 @@ struct ContentView: View {
                     .transition(.opacity)
             }
         }
+        .overlay(alignment: .top) {
+            if let captureToast {
+                Text(captureToast)
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 60)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .overlay(alignment: .top) {
+            if let latest = errorLog.events.first, let shown = latestVisible(latest) {
+                Button {
+                    showErrorLog = true
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: latest.isNetwork ? "wifi.exclamationmark" : "exclamationmark.triangle.fill")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(latest.statusTitle) · \(shown)").font(.footnote.weight(.semibold))
+                            Text(latest.shortPath).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                    .padding(10)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.45), lineWidth: 1) }
+                    .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.top, 58)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .sheet(isPresented: $showErrorLog) {
+            NavigationStack { HttpErrorLogView() }
+        }
+        .animation(.easeInOut(duration: 0.2), value: captureToast)
         .animation(.easeInOut(duration: 0.2), value: diary.sessionExpired)
         .onAppear { selectedTab = StudyPreferences.load().startTab.tabIndex }
         .task(id: diary.weekRequest) { await diary.refreshWeek() }
